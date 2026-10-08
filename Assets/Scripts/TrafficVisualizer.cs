@@ -16,7 +16,8 @@ public class TrafficVisualizer : MonoBehaviour
     public void SpawnPayloadVisual(Vector3 start, Vector3 end, RequestType type = RequestType.Static)
     {
         if (PayloadPrefab == null) return;
-        GameObject p = Instantiate(PayloadPrefab, start, Quaternion.identity);
+        Vector3 initialPos = CableLink.EvaluateCurve(start, end, 0f);
+        GameObject p = Instantiate(PayloadPrefab, initialPos, Quaternion.identity);
 
         // Apply type-specific color
         Renderer rend = p.GetComponent<Renderer>();
@@ -34,9 +35,16 @@ public class TrafficVisualizer : MonoBehaviour
         while (progress < 1f)
         {
             progress += Time.deltaTime * TravelSpeed;
-            payload.transform.position = Vector3.Lerp(start, end, progress);
+            if (payload != null)
+            {
+                payload.transform.position = CableLink.EvaluateCurve(start, end, Mathf.Clamp01(progress));
+            }
             yield return null;
         }
-        Destroy(payload);
+
+        if (payload != null)
+        {
+            Destroy(payload);
+        }
     }
 }

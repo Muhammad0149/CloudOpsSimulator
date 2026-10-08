@@ -16,11 +16,25 @@ public class TooltipManager : MonoBehaviour
             TooltipText.fontSize = 20f;
             TooltipText.alignment = TextAlignmentOptions.Center;
             TooltipText.textWrappingMode = TextWrappingModes.NoWrap;
+            TooltipText.raycastTarget = false;
         }
 
-        if (TooltipPanel != null && TooltipPanel.TryGetComponent<RectTransform>(out var rt))
+        if (TooltipPanel != null)
         {
-            rt.sizeDelta = new Vector2(320f, 75f);
+            if (TooltipPanel.TryGetComponent<RectTransform>(out var rt))
+            {
+                rt.sizeDelta = new Vector2(320f, 75f);
+            }
+
+            if (TooltipPanel.TryGetComponent<UnityEngine.UI.Image>(out var img))
+            {
+                img.raycastTarget = false;
+            }
+
+            if (TooltipPanel.TryGetComponent<CanvasGroup>(out var cg))
+            {
+                cg.blocksRaycasts = false;
+            }
         }
 
         HideTooltip();
@@ -45,7 +59,9 @@ public class TooltipManager : MonoBehaviour
             BaseNode hitNode = hit.collider.GetComponent<BaseNode>();
             if (hitNode != null)
             {
-                string info = $"<color=#38BDF8><b>{hitNode.NodeName}</b></color>\n<color=#94A3B8>Queue:</color> <b>{hitNode.CurrentQueueCount}/{hitNode.MaxQueueCapacity}</b>   <color=#334155>|</color>   <color=#94A3B8>Rate:</color> <b>{hitNode.ProcessingRatePerSecond:F1}/s</b>";
+                string tierStr = hitNode.PurchaseCost > 0 ? $" <color=#FACC15>[T{hitNode.Tier}]</color>" : "";
+                string upkeepStr = hitNode.PurchaseCost > 0 ? $"   <color=#334155>|</color>   <color=#94A3B8>Upkeep:</color> <b>${hitNode.GetCurrentUpkeepPerMinute():F0}/m</b>" : "";
+                string info = $"<color=#38BDF8><b>{hitNode.NodeName}</b></color>{tierStr}\n<color=#94A3B8>Queue:</color> <b>{hitNode.CurrentQueueCount}/{hitNode.MaxQueueCapacity}</b>   <color=#334155>|</color>   <color=#94A3B8>Rate:</color> <b>{hitNode.ProcessingRatePerSecond:F1}/s</b>{upkeepStr}";
                 ShowTooltip(info);
                 return; // We found a node, so stop here
             }

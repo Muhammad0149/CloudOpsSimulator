@@ -5,6 +5,9 @@ public class DatabaseNode : BaseNode
     protected override string DefaultNodeName => "Database";
     protected override Color DefaultNodeColor => new Color(1f, 0.5f, 0f); // Orange
 
+    protected override float DefaultPurchaseCost => 350f;
+    protected override float DefaultBaseUpkeep => 30f;
+
     protected override void OnRequestProcessed(NetworkRequest req)
     {
         // Database nodes process Read, Write, and Search requests

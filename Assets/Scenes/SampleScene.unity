@@ -407,6 +407,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CameraController
   PanSpeed: 65
+  SprintMultiplier: 2
   PanLimit: {x: 100, y: 100}
   ScrollSpeed: 4.5
   MinY: 6
@@ -658,6 +659,9 @@ MonoBehaviour:
   HudContainer: {fileID: 1877799395}
   StatTextTemplate: {fileID: 934109280}
   Spacing: 60
+  TitleText: {fileID: 0}
+  QuickbarContainer: {fileID: 0}
+  ControlsHintText: {fileID: 0}
   Stats:
   - Label: Budget
     Type: 0
@@ -733,6 +737,9 @@ GameObject:
   - component: {fileID: 834483610}
   - component: {fileID: 834483613}
   - component: {fileID: 834483614}
+  - component: {fileID: 834483617}
+  - component: {fileID: 834483616}
+  - component: {fileID: 834483615}
   m_Layer: 0
   m_Name: GameManager
   m_TagString: Untagged
@@ -830,6 +837,49 @@ MonoBehaviour:
   TotalBlocked: 0
   CurrentRPS: 0
   GoodputPercentage: 100
+  BankruptcyThreshold: -1000
+--- !u!114 &834483615
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 834483609}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 33ce57ec997e31e4dba9f69a2554bf32, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WaveManager
+  WaveDurationSeconds: 45
+  RpsMultiplierPerWave: 0.25
+  MaliciousChanceIncrease: 0.02
+  GracePeriodSeconds: 15
+  CurrentWave: 0
+  WaveTimer: 0
+--- !u!114 &834483616
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 834483609}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 91c662f022fa10848ba6aeeabc38f8d2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VFXManager
+--- !u!114 &834483617
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 834483609}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 81b0f04ea4d4b564c88cd3556802b0d5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::UndoManager
 --- !u!1 &934109278
 GameObject:
   m_ObjectHideFlags: 0
@@ -1181,7 +1231,7 @@ RectTransform:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1877799394}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0

@@ -5,6 +5,9 @@ public class CacheNode : BaseNode
     protected override string DefaultNodeName => "Cache";
     protected override Color DefaultNodeColor => Color.magenta;
 
+    protected override float DefaultPurchaseCost => 200f;
+    protected override float DefaultBaseUpkeep => 15f;
+
     [Header("Cache Settings")]
     [Range(0f, 1f)]
     public float CacheHitRate = 0.80f; // 80% of READ traffic is served from cache

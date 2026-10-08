@@ -54,6 +54,18 @@ public class CameraController : MonoBehaviour
                 moveDir += camRight;
             if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)
                 moveDir -= camRight;
+
+            // Zoom-to-fit: frame all nodes
+            if (kb.fKey.wasPressedThisFrame)
+                ZoomToFit();
+
+            // Speed controls
+            if (kb.spaceKey.wasPressedThisFrame)
+                NetworkTelemetry.Instance?.TogglePause();
+            if (kb.equalsKey.wasPressedThisFrame || kb.numpadPlusKey.wasPressedThisFrame)
+                NetworkTelemetry.Instance?.CycleSpeedUp();
+            if (kb.minusKey.wasPressedThisFrame || kb.numpadMinusKey.wasPressedThisFrame)
+                NetworkTelemetry.Instance?.CycleSpeedDown();
         }
 
         if (moveDir.sqrMagnitude > 0.001f)
@@ -89,6 +101,31 @@ public class CameraController : MonoBehaviour
         _targetPosition = pos;
 
         // Apply smooth movement
-        transform.position = Vector3.Lerp(transform.position, _targetPosition, Time.deltaTime * Smoothing);
+        transform.position = Vector3.Lerp(transform.position, _targetPosition, Time.unscaledDeltaTime * Smoothing);
     }
+
+    // ─── Zoom to Fit ─────────────────────────────────
+
+    /// <summary>
+    /// Automatically frames all placed nodes in the viewport.
+    /// </summary>
+    private void ZoomToFit()
+    {
+        BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
+        if (allNodes.Length == 0) return;
+
+        Vector3 center = Vector3.zero;
+        foreach (var node in allNodes)
+            center += node.transform.position;
+        center /= allNodes.Length;
+
+        float maxDist = 0f;
+        foreach (var node in allNodes)
+            maxDist = Mathf.Max(maxDist, Vector3.Distance(center, node.transform.position));
+
+        float desiredY = Mathf.Clamp(maxDist * 1.8f + 10f, MinY, MaxY);
+        _targetPosition = new Vector3(center.x, desiredY, center.z - desiredY * 0.55f);
+    }
+
+    // ─── Speed Control moved to NetworkTelemetry ─────────────────
 }

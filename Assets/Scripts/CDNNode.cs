@@ -5,6 +5,9 @@ public class CDNNode : BaseNode
     protected override string DefaultNodeName => "CDN";
     protected override Color DefaultNodeColor => Color.cyan;
 
+    protected override float DefaultPurchaseCost => 250f;
+    protected override float DefaultBaseUpkeep => 20f;
+
     [Header("CDN Settings")]
     [Range(0f, 1f)]
     public float CacheHitRate = 0.95f; // 95% of STATIC traffic is served from cache

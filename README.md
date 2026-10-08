@@ -54,19 +54,40 @@ cd CloudOpsSimulator
 
 ## 🎮 Controls & How to Play
 
-### Node Deployment
-Hover your mouse over the game plane and press the corresponding number key to spawn nodes:
+### Node Deployment & Interactive Build Dock
+You can deploy infrastructure either by clicking the interactive buttons in the **Bottom Build Dock** or by using keyboard hotkeys `[1]`–`[8]`. Each node carries a capital acquisition cost and recurring operational upkeep:
 
-| Key | Node Type | Description |
-| :--- | :--- | :--- |
-| **`1`** | **Traffic Generator** | Spawns clients generating legitimate and malicious network requests. |
-| **`2`** | **Load Balancer** | Distributes incoming network requests across downstream nodes (Round Robin). |
-| **`3`** | **Compute Node** | Processes incoming requests and generates revenue upon successful processing. |
-| **`4`** | **Firewall** | Inspects payloads and filters out malicious traffic before reaching servers. |
-| **`5`** | **CDN** | Caches STATIC requests for fast response times. Misses are forwarded downstream. |
-| **`6`** | **Storage** | Terminating node for STATIC and UPLOAD data requests. |
-| **`7`** | **Database** | Terminating node for READ, WRITE, and SEARCH queries. |
-| **`8`** | **Cache** | Caches READ queries to reduce load on databases. Misses are forwarded downstream. |
+| Key / Button | Node Type | Purchase Cost | Base Upkeep | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| **`[1]`** | **Traffic Generator** | **Free** ($0) | $0/min | Spawns clients generating legitimate and malicious network requests. |
+| **`[2]`** | **Load Balancer** | **$150** | $10/min | Distributes incoming network requests across downstream nodes (Round Robin). |
+| **`[3]`** | **Compute Node** | **$200** | $15/min | Processes incoming requests and generates revenue upon successful processing. |
+| **`[4]`** | **Firewall** | **$150** | $10/min | Inspects payloads and filters out malicious traffic before reaching servers. |
+| **`[5]`** | **CDN** | **$250** | $20/min | Caches STATIC requests for fast response times. Misses are forwarded downstream. |
+| **`[6]`** | **Storage** | **$300** | $20/min | Terminating node for STATIC and UPLOAD data requests. |
+| **`[7]`** | **Database** | **$350** | $30/min | Terminating node for READ, WRITE, and SEARCH queries. |
+| **`[8]`** | **Cache** | **$200** | $15/min | Caches READ queries to reduce load on databases. Misses are forwarded downstream. |
+
+- **Placement Mode:** Clicking a dock button or pressing its hotkey enters **Placement Mode** and highlights the active dock slot with its purchase price. Left-click anywhere on the grid plane to deploy. If capital is insufficient, an on-screen warning toast alerts the player. Hold **Left-Shift** to place multiple nodes in succession.
+- **Overlap Prevention:** The simulation strictly prevents nodes from being placed on top of existing nodes or overlapping within proximity boundaries (`0.85m`).
+- **Node Inspector & Lifecycle Management (T1–T3 Upgrades & Selling):**
+  - Left-clicking any deployed node opens the slide-out **Node Inspector Panel** displaying live throughput metrics, current queue saturation, operating upkeep, and tier badge.
+  - **Upgrade (T1 → T2 → T3):** Upgrading boosts processing speed (+40%) and expands request buffer capacity (+50%) for an upgrade investment (`PurchaseCost × 0.75 × Tier`), triggering a pulse animation.
+  - **Decommission (Sell):** Selling refunds 60% of base capital invested (`PurchaseCost × 0.60 × Tier`), cleanly severs all upstream routing connections, and deconstructs physical cables.
+- **Physicalized Cable Links & Node Wiring:** 
+  - Left-click any deployed node to select it as the **Source**. A glowing, pulsing **cybernetic selection ring** appears around the node at floor level.
+  - Left-click another node to establish a link. A physicalized **catenary sagging cable** links the two nodes, complete with:
+    - **Surface Transceiver Plugs:** RJ45/SFP+ transceiver collars dynamically flush-mounted to any node's outer collider surface (spheres, cubes, cylinders, or thin walls) with glowing LED indicators (Green for sender, Cyan for receiver).
+    - **Solid High-Definition Cable:** Rendered via a unified, anti-aliased LineRenderer in vibrant cyber-cyan (`#38BDF8`) with zero Z-fighting or stippling artifacts.
+    - **Catenary Suspension:** Multi-point sagging arc (28 segments) suspended gracefully in mid-air with guaranteed floor clearance (`y >= 0.22f`).
+    - **Guided Payload Animation:** Network request packets in `TrafficVisualizer` glide smoothly along the exact curvature of the cable from output port to input port.
+  - Right-click or press **`Escape`** at any time to cancel placement mode or deselect nodes.
+
+### Defeat & Game-Over Conditions
+The simulation continuously audits financial solvency and service delivery:
+- **Bankruptcy:** Triggered when operating capital drops below **-$1,000**.
+- **SLA Collapse:** Triggered when customer trust / reputation reaches **0%**.
+- **Post-Mortem Screen:** Freezes the simulation loop and presents a dark glassmorphic post-mortem card detailing time survived, legitimate requests served, peak ingress throughput (RPS), final Goodput SLA %, and total lifetime revenue earned, with a one-click **Restart Simulation** button.
 
 ### Camera Controls & Navigation
 - **Pan View:** Press **`W`**, **`A`**, **`S`**, **`D`** (or arrow keys) to smoothly pan the camera across the grid floor relative to your screen view. Hold **`Left-Shift`** to sprint / pan at double speed.
@@ -74,8 +95,10 @@ Hover your mouse over the game plane and press the corresponding number key to s
 
 ### Modernized Command HUD & Quickbar
 - **Top Command Header:** Glassmorphic status bar displaying real-time formatted metrics (Budget, Traffic RPS, Goodput %, Reputation %, Drops, and Breaches) with color coding and status pills.
-- **Bottom Build Dock:** Quick-access dock showing hotkey shortcuts `[1]` to `[8]` for each infrastructure node type with color-coded badges.
-- **Interactive Tooltips:** Hovering over nodes in the topology displays live queue capacity (`queue/max`) and processing rate.
+- **Interactive Build Dock:** Bottom dock with clickable buttons, node purchase costs, and active state highlights when arming node placement.
+- **Live Node Selection Rings:** Selected nodes project an animated holographic circle on the floor plane.
+- **Node Inspector Card:** Live slide-out telemetry drawer showing node tier, live queue load, processing speed, upkeep, upgrade button, and decommission button.
+- **Interactive Tooltips:** Hovering over nodes in the topology displays live queue capacity (`queue/max`), tier, and operating upkeep without blocking mouse raycasts.
 
 ---
 
@@ -132,6 +155,7 @@ Assets/
 ├── Scenes/              # Game scenes (SampleScene.unity)
 ├── Scripts/             # Core simulation logic & managers
 │   ├── BaseNode.cs              # Base abstract class for network nodes
+│   ├── CableLink.cs             # Physicalized catenary sagging cables with transceiver plugs
 │   ├── CameraController.cs      # Screen-relative panning & sightline zoom
 │   ├── CDNNode.cs               # CDN caching node
 │   ├── CacheNode.cs             # Redis-style database query cache

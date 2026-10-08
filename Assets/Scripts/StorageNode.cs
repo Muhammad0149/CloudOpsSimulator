@@ -5,6 +5,9 @@ public class StorageNode : BaseNode
     protected override string DefaultNodeName => "Storage";
     protected override Color DefaultNodeColor => new Color(0.4f, 0.4f, 0.5f); // Slate Gray
 
+    protected override float DefaultPurchaseCost => 300f;
+    protected override float DefaultBaseUpkeep => 20f;
+
     protected override void OnRequestProcessed(NetworkRequest req)
     {
         // Storage nodes terminate Static and Upload requests

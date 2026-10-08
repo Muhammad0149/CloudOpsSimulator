@@ -5,6 +5,9 @@ public class TrafficGeneratorNode : BaseNode
     protected override string DefaultNodeName => "Traffic Generator";
     protected override Color DefaultNodeColor => Color.yellow;
 
+    protected override float DefaultPurchaseCost => 0f;
+    protected override float DefaultBaseUpkeep => 0f;
+
     public float RequestsPerSecond = 1f;
 
     [Header("Traffic Distribution (must sum to 1.0)")]
