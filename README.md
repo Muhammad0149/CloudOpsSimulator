@@ -70,7 +70,16 @@ Structured architectural challenges that introduce cloud design patterns step-by
   - **Concept:** Edge cybersecurity, DDoS filtering, and botnet mitigation.
   - **Objective:** Serve 40 legitimate requests while blocking $\ge 15$ malicious attacks with at most 2 breaches.
   - **Unlocked Dock:** Traffic Generator, Load Balancer, Compute Node, Firewall, Database, Cache, Auth IdP.
-- **Mission Briefing:** Every level opens with a briefing card (story, objectives, starting budget, available services and an architect's tip). The simulation stays paused until you press **BEGIN MISSION**.
+- **Mission Briefing:** Every level opens with a briefing card (story, objectives, starting budget, available services and an architect's tip). The simulation stays paused until you start the mission.
+- **Guided Tutorial (Levels 1–3):** The first time you play a level, the briefing offers **START TUTORIAL** (or **PLAY WITHOUT GUIDE**). The tutorial teaches the level in real time, one step at a time ([TutorialManager.cs](Assets/Scripts/TutorialManager.cs)):
+  - A **step card** (bottom-left) explains *what* to build and *why*, with a progress bar and **SKIP TUTORIAL**. Information steps continue with **NEXT** or `Enter`.
+  - The **dock slot** or **START button** to use is framed in gold with a bouncing arrow.
+  - A **glowing marker** on the grid shows exactly *where* to place each service; placements near it snap onto it.
+  - An **animated guide line** shows *which* cable to draw and in which direction.
+  - Only the instructed action is allowed (other services, wrong cables and START are refused with a hint), and the preparation timer is frozen until you press START.
+  - Steps are checked against the real network every frame: if you sell or undo something the tutorial needs, it steps back.
+  - After traffic starts, the tutorial waits for real results (e.g. 8 requests served, 5 attacks blocked) and then shows how to inspect a node.
+  - Finishing (or winning the level) marks the tutorial as done; the briefing then offers **REPLAY TUTORIAL**.
 - **Star Rating System (★ ★ ★):** Each level awards 1–3 stars, saved in `PlayerPrefs`. **3 stars:** goodput ≥ 95% with no breaches. **2 stars:** goodput ≥ 85% with at most 1 breach. **1 star:** objectives met.
 - **Progressive Unlocking:** Level 1 is always open; each later level unlocks once the previous level has at least one star. The level select shows locked levels, earned stars and a total-stars counter.
 - **Service Locking:** Services not permitted in a scenario show a `LOCKED` tag on the build dock and are rejected if armed by hotkey.
@@ -108,7 +117,7 @@ Structured architectural challenges that introduce cloud design patterns step-by
 | `Esc` / right-click | Cancel placement or selection; with nothing selected, opens the pause menu |
 
 ### Node Deployment & Interactive Build Dock
-The bottom dock lists all 17 services with hotkey, live price and a coloured accent. Hovering a slot shows its description; prices turn red when you can't afford them. Scroll with the mouse wheel or the `‹` / `›` buttons. A one-line **coach hint** above the dock tells new players what to do next (place a generator → deploy services → wire them → press START).
+The bottom dock lists all 17 services with hotkey, live price and a coloured accent. Hovering a slot shows its description; prices turn red when you can't afford them. The slots resize so the whole dock fits on screen; only on very narrow windows does it fall back to scrolling (mouse wheel or the `‹` / `›` buttons). A one-line **coach hint** above the dock tells new players what to do next (place a generator → deploy services → wire them → press START); it is hidden while the guided tutorial is running.
 
 | Key / Button | Node Type | Purchase Cost | Base Upkeep | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -136,7 +145,17 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
   - **Sell:** Refunds `PurchaseCost × 0.60 × Tier` and removes every cable to and from the node.
 - **Routing:** Every routing node sends each request to outputs that *serve* that type first, then to outputs that merely *accept* it, round-robin, spilling over to the next target when one is full. Only when nothing can take it is the request sent to a Dead-Letter Queue or dropped.
 - **Deadlines (SLOs):** Static 4 s, Read 5 s, Write 6 s, Search 6 s, Upload 8 s, Inference 9 s. A request still queued past its deadline is dropped.
-- **Cables & Packets:** Cables sag between surface-mounted plugs and shift cyan → amber → red as the target's queue fills. Packets, coloured by request type, travel along the actual cable curve (pooled, capped at 250 on screen).
+- **Cables & Packets:** Cables sag between surface-mounted plugs and shift cyan → amber → red as the target's queue fills. Packets travel along the actual cable curve at a steady speed (about 0.5–1.6 s per cable) with a glow and a short trail (pooled, capped at 400 on screen).
+- **Reading the traffic:** Every request type has its own **shape and colour**, used for the packets, the HUD legend, the help screens and node labels, so types can be told apart even without colour:
+
+  | Shape | Type | Shape | Type |
+  | :---: | :--- | :---: | :--- |
+  | ● | Static (green) | ○ | Search (cyan) |
+  | ■ | Read (blue) | × | Malicious (red, spinning) |
+  | ♦ | Write (orange) | ◊ | Inference (fuchsia) |
+  | ▲ | Upload (yellow) | | |
+
+- **Node labels:** Each node shows its name and tier, a queue bar, and underneath a row of shapes for the request types that flowed through it in the last few seconds. The tooltip and inspector show the same **traffic mix** with percentages.
 
 ### Defeat & Game-Over Conditions
 - **Bankruptcy:** Operating capital drops below **-$1,000**.
@@ -147,7 +166,7 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
 ### Command HUD
 - **Top bar:** Brand and current mode; stat chips for Budget (with net income per minute), Traffic, Goodput (coloured against the level's target), Reputation, Drops (+ HTTP 429 count) and Breaches (+ blocked count); speed controls (`«` `||` `»`), help (`?`) and **MENU** (pause menu).
 - **Phase card (top-left):** Preparation countdown with **START ►**, the current wave with difficulty and next-wave timer, or the campaign clock and progress bar.
-- **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic and a colour legend for the 7 request types with their rewards.
+- **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic and a legend showing each request type's packet shape, colour and reward.
 - **Alerts:** Stacked toasts colour-coded as info, success, warning or danger; repeated messages merge into one with a ×N counter.
 - **Pause menu (Esc / MENU):** Resume, How to Play, Restart, Main Menu. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
 - **Help overlay (H / F1 / ?):** Controls, request types with destinations and rewards, and the core rules. Shown automatically the first time you play.
@@ -243,7 +262,7 @@ Enforced when wiring in [NodePlacementManager.cs](Assets/Scripts/NodePlacementMa
 - **Dead-Letter Queues** may only re-drive into Compute, Serverless or a Message Queue.
 
 ### 4. 🎨 Resolution-Independent UI ([HUDManager.cs](Assets/Scripts/HUDManager.cs), [UIFactory.cs](Assets/Scripts/UIFactory.cs))
-- Both scenes scale the UI from a 1920×1080 reference (`CanvasScaler` → *Scale With Screen Size*, match 0.5), so the layout looks the same on 1080p, 1440p, 4K and ultrawide. The build dock stretches with the screen and scrolls when the slots don't fit.
+- Both scenes scale the UI from a 1920×1080 reference (`CanvasScaler` → *Scale With Screen Size*, match 0.5), so the layout looks the same on 1080p, 1440p, 4K and ultrawide. The build dock stretches with the screen and sizes its slots so all 17 fit without clipping.
 - `UIFactory` provides the shared palette, procedurally generated sprites (rounded panels, circles, stars, soft glows) and builders for panels, text and buttons. No art assets are needed, and the UI only uses characters that exist in the default TextMesh Pro font (the old emoji and ★ glyphs rendered as empty boxes).
 
 ### 5. ⚠️ Infrastructure Collapse & Defeat Modal
@@ -297,7 +316,8 @@ Assets/
 │   ├── NodePlacementManager.cs  # Placement, ghost preview, wiring rules, context menu
 │   ├── TooltipManager.cs        # Hover tooltips + node hover highlight
 │   ├── TrafficGeneratorNode.cs  # Ingress traffic generator
-│   ├── TrafficVisualizer.cs     # Pooled packets travelling along cables
+│   ├── TrafficVisualizer.cs     # Pooled, shape-coded packets travelling along cables
+│   ├── TutorialManager.cs       # Real-time guided tutorial (step card, markers, guide lines)
 │   ├── UIFactory.cs             # Shared UI palette, generated sprites & widget builders
 │   ├── UndoManager.cs           # Ctrl+Z for placement, wiring & upgrades
 │   ├── VFXManager.cs            # Particle bursts & floating text (shared materials, rate-limited)
@@ -362,4 +382,4 @@ Auto-Scaling enables a compute node to dynamically spawn and decommission worker
 `MainMenu.unity` still contains an older copy of the menu that was saved into the scene. `MainMenuManager` deletes and rebuilds it every time the scene starts, so you don't need to do anything. If you want the editor's Scene view to match the game, you can optionally delete the `MainMenuRoot`, `LevelSelectModal` and `GuideModal` objects under the menu's Canvas and save the scene.
 
 ### 5. Resetting Campaign Progress
-Stars and the "seen help" flag are stored in `PlayerPrefs`. To reset them, use **Edit > Clear All PlayerPrefs** in the Unity Editor.
+Stars, finished tutorials and the "seen help" flag are stored in `PlayerPrefs`. To reset them, use **Edit > Clear All PlayerPrefs** in the Unity Editor.

@@ -264,6 +264,8 @@ public partial class HUDManager : MonoBehaviour
 
     private void LateUpdate()
     {
+        FitDockSlots();
+
         // Clicking a button leaves it "selected"; Space/Enter would then re-press it.
         if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null &&
             EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() == null)
@@ -508,6 +510,14 @@ public partial class HUDManager : MonoBehaviour
         bool prep = wm.IsGracePeriod;
         _startNowBtn.gameObject.SetActive(prep);
 
+        if (prep && wm.HoldPreparation)
+        {
+            _phaseTitle.text = $"<color={UIFactory.HexGold}><b>GUIDED SETUP</b></color>";
+            _phaseSub.text = "Timer paused during the tutorial";
+            SetPhaseBar(1f - wm.GraceTimeRemaining / Mathf.Max(0.01f, wm.GracePeriodSeconds), UIFactory.Gold);
+            return;
+        }
+
         if (prep)
         {
             float remaining = wm.GraceTimeRemaining;
@@ -656,15 +666,19 @@ public partial class HUDManager : MonoBehaviour
         foreach (RequestType type in RequestTypeInfo.All)
         {
             RectTransform item = UIFactory.CreateRect($"Legend_{type}", legend);
-            UIFactory.CreateDot(item, "Dot", RequestTypeInfo.GetColor(type), 10f).rectTransform.anchoredPosition = new Vector2(-62f, 0f);
+            // Same shape + colour as the packets on the cables
+            Image icon = UIFactory.CreatePanel(item, "Icon", RequestTypeInfo.GetColor(type), false, false);
+            icon.sprite = UIFactory.GetPacketSprite(type);
+            icon.preserveAspect = true;
+            RectTransform irt = icon.rectTransform;
+            irt.anchorMin = irt.anchorMax = new Vector2(0f, 0.5f);
+            irt.pivot = new Vector2(0f, 0.5f);
+            irt.sizeDelta = new Vector2(12f, 12f);
+            irt.anchoredPosition = new Vector2(1f, 0f);
             string reward = type == RequestType.Malicious ? "attack" : $"${RequestTypeInfo.GetReward(type):0.00}";
             TextMeshProUGUI txt = UIFactory.CreateText(item, "Label",
                 $"{type}  <color={UIFactory.HexDim}><size=85%>{reward}</size></color>", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
             UIFactory.Fill(txt.rectTransform, 18f, 0f, 0f, 0f);
-            RectTransform dot = (RectTransform)item.Find("Dot");
-            dot.anchorMin = dot.anchorMax = new Vector2(0f, 0.5f);
-            dot.pivot = new Vector2(0f, 0.5f);
-            dot.anchoredPosition = new Vector2(2f, 0f);
         }
 
         int rows = Mathf.CeilToInt(RequestTypeInfo.All.Length / 2f);
@@ -750,6 +764,10 @@ public partial class HUDManager : MonoBehaviour
 
         Image panel = UIFactory.CreatePanel(_alertStack, "Toast", bg, true, false);
         panel.rectTransform.sizeDelta = new Vector2(600f, 38f);
+        // Fixed to its content height: without this the stack stretches toasts to fill 200px.
+        LayoutElement tle = panel.gameObject.AddComponent<LayoutElement>();
+        tle.flexibleHeight = 0f;
+        tle.minHeight = 38f;
         UIFactory.AddOutline(panel, new Color(stripe.r, stripe.g, stripe.b, 0.5f));
         HorizontalLayoutGroup h = panel.gameObject.AddComponent<HorizontalLayoutGroup>();
         h.padding = new RectOffset(16, 16, 9, 9);
@@ -867,6 +885,7 @@ public partial class HUDManager : MonoBehaviour
 
     public void ShowNodeInspector(BaseNode node)
     {
+        if (node != null && IsEndScreenShown) return;
         _inspectedNode = node;
         if (_inspectorPanel == null) return;
         _inspectorPanel.SetActive(node != null);
@@ -919,6 +938,12 @@ public partial class HUDManager : MonoBehaviour
                 sb.Append($"   <color={m}>Breaches</color> <color={UIFactory.HexBad}><b>{n.TotalBreaches}</b></color>");
         }
 
+        // What is flowing through it right now
+        string mix = n.GetTrafficMixText(false);
+        sb.Append(string.IsNullOrEmpty(mix)
+            ? $"\n<color={m}>Traffic</color> <color={UIFactory.HexDim}>none in the last few seconds</color>"
+            : $"\n<color={m}>Traffic</color> {mix}");
+
         // Outputs
         if (n.IsTerminal)
         {
@@ -966,7 +991,7 @@ public partial class HUDManager : MonoBehaviour
             {
                 bool afford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= n.UpgradeCost;
                 _inspUpgradeBtn.interactable = afford;
-                ul.text = $"<b>UPGRADE T{n.Tier + 1}</b> <size=85%>${n.UpgradeCost:N0}</size>";
+                ul.text = $"<b>UPGRADE</b> <size=85%>${n.UpgradeCost:N0}</size>";
             }
             else
             {
@@ -1016,13 +1041,17 @@ public partial class HUDManager : MonoBehaviour
         // Dock panel
         Image dock = UIFactory.CreatePanel(dockRoot, "Dock", new Color(0.025f, 0.038f, 0.072f, 0.95f));
         UIFactory.AddOutline(dock, new Color(0.16f, 0.24f, 0.38f, 0.8f));
-        // Stretch with the screen (140px side margins at 1920 wide); the slots scroll when they don't fit.
-        UIFactory.Place(dock.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(-280f, DockHeight));
+        // Spans the screen with small margins; FitDockSlots() sizes the slots so all of them fit.
+        // Only on very narrow windows do they fall back to scrolling with the arrow buttons.
+        UIFactory.Place(dock.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(-2f * DockSideMargin, DockHeight));
+        _dockPanel = dock.rectTransform;
 
         Button left = UIFactory.CreateButton(dock.transform, "ScrollLeft", "‹", new Color(0.07f, 0.12f, 0.21f, 1f), () => ScrollDock(-0.25f), 24f);
         UIFactory.Place((RectTransform)left.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(28f, DockHeight - 16f));
         Button right = UIFactory.CreateButton(dock.transform, "ScrollRight", "›", new Color(0.07f, 0.12f, 0.21f, 1f), () => ScrollDock(0.25f), 24f);
         UIFactory.Place((RectTransform)right.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(28f, DockHeight - 16f));
+        _dockLeftBtn = left.gameObject;
+        _dockRightBtn = right.gameObject;
 
         RectTransform viewport = UIFactory.CreateRect("Viewport", dock.transform);
         UIFactory.Fill(viewport, 42f, 8f, 42f, 8f);
@@ -1072,7 +1101,7 @@ public partial class HUDManager : MonoBehaviour
         ColorUtility.TryParseHtmlString(hex, out Color accent);
 
         Image bg = UIFactory.CreatePanel(content, $"Slot_{key}", allowed ? SlotColor : SlotLockedColor);
-        bg.rectTransform.sizeDelta = new Vector2(104f, 0f);
+        bg.rectTransform.sizeDelta = new Vector2(SlotMaxWidth, 0f);
         Button btn = bg.gameObject.AddComponent<Button>();
         btn.targetGraphic = bg;
         ColorBlock cb = btn.colors;
@@ -1095,6 +1124,10 @@ public partial class HUDManager : MonoBehaviour
 
         TextMeshProUGUI txt = UIFactory.CreateText(bg.transform, "Label", "", 13f, TextAlignmentOptions.Center);
         txt.lineSpacing = 4f;
+        txt.textWrappingMode = TextWrappingModes.NoWrap;
+        txt.enableAutoSizing = true; // long names ("Load Balancer") shrink a little in narrow slots
+        txt.fontSizeMin = 10f;
+        txt.fontSizeMax = 13f;
         UIFactory.Fill(txt.rectTransform, 4f, 4f, 4f, 8f);
 
         // Hover tooltip with the service description
@@ -1154,6 +1187,96 @@ public partial class HUDManager : MonoBehaviour
         }
     }
 
+    /// <summary>The preparation-phase START button (for tutorial highlighting).</summary>
+    public RectTransform StartButtonRect => _startNowBtn != null ? (RectTransform)_startNowBtn.transform : null;
+
+    /// <summary>The dock slot for a service index, or null.</summary>
+    public RectTransform GetDockSlotRect(int index)
+    {
+        foreach (var s in _dockSlots)
+            if (s.Index == index && s.Background != null) return s.Background.rectTransform;
+        return null;
+    }
+
+    /// <summary>Scrolls the build dock so a service slot is fully visible.</summary>
+    public void ScrollDockTo(int index)
+    {
+        if (_dockScroll == null || !_dockScroll.horizontal || index < 0 || _dockSlots.Count <= 1) return;
+        Canvas.ForceUpdateCanvases();
+        RectTransform content = _dockScroll.content;
+        RectTransform viewport = _dockScroll.viewport;
+        float contentW = content.rect.width, viewW = viewport.rect.width;
+        if (contentW <= viewW) return;
+        float slotX = index * (_dockSlotWidth + DockSlotSpacing);
+        float current = _dockScroll.horizontalNormalizedPosition * (contentW - viewW);
+        if (slotX < current || slotX + _dockSlotWidth > current + viewW)
+        {
+            _dockScroll.StopMovement();
+            _dockScroll.horizontalNormalizedPosition = Mathf.Clamp01((slotX - viewW / 2f + _dockSlotWidth / 2f) / (contentW - viewW));
+        }
+    }
+
+    // ─── Dock sizing ─────────────────────────────────
+
+    private const float DockSideMargin = 16f;
+    private const float DockSlotSpacing = 6f;
+    private const float SlotMaxWidth = 112f;
+    private const float SlotMinWidth = 80f;
+    private RectTransform _dockPanel;
+    private GameObject _dockLeftBtn, _dockRightBtn;
+    private float _dockFittedForWidth = -1f;
+    private float _dockSlotWidth = SlotMaxWidth;
+
+    /// <summary>
+    /// Sizes the dock slots so the whole catalogue fits on screen (centred, no clipping).
+    /// Re-runs only when the dock width changes (window resize).
+    /// </summary>
+    private void FitDockSlots()
+    {
+        if (_dockPanel == null || _dockScroll == null || _dockSlots.Count == 0) return;
+        float panelW = _dockPanel.rect.width;
+        if (panelW <= 0f || Mathf.Abs(panelW - _dockFittedForWidth) < 0.5f) return;
+        _dockFittedForWidth = panelW;
+
+        int n = _dockSlots.Count;
+        const float inset = 10f;
+        float available = panelW - 2f * inset - 4f; // content padding
+        float width = (available - DockSlotSpacing * (n - 1)) / n;
+        bool fits = width >= SlotMinWidth;
+        _dockSlotWidth = fits ? Mathf.Min(width, SlotMaxWidth) : SlotMinWidth;
+
+        foreach (var s in _dockSlots)
+            s.Background.rectTransform.sizeDelta = new Vector2(_dockSlotWidth, s.Background.rectTransform.sizeDelta.y);
+
+        RectTransform viewport = _dockScroll.viewport;
+        RectTransform content = _dockScroll.content;
+        HorizontalLayoutGroup hlg = content.GetComponent<HorizontalLayoutGroup>();
+        if (hlg != null) hlg.spacing = DockSlotSpacing;
+
+        if (_dockLeftBtn != null) _dockLeftBtn.SetActive(!fits);
+        if (_dockRightBtn != null) _dockRightBtn.SetActive(!fits);
+        float side = fits ? inset : 42f;
+        UIFactory.Fill(viewport, side, 8f, side, 8f);
+
+        _dockScroll.horizontal = !fits;
+        _dockScroll.StopMovement();
+        if (fits)
+        {
+            // Centre the row inside the dock.
+            content.anchorMin = new Vector2(0.5f, 0f);
+            content.anchorMax = new Vector2(0.5f, 1f);
+            content.pivot = new Vector2(0.5f, 0.5f);
+        }
+        else
+        {
+            content.anchorMin = new Vector2(0f, 0f);
+            content.anchorMax = new Vector2(0f, 1f);
+            content.pivot = new Vector2(0f, 0.5f);
+        }
+        content.anchoredPosition = Vector2.zero;
+        LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+    }
+
     /// <summary>Highlights the armed dock slot. Pass -1 to reset.</summary>
     public void SetActiveDockSlot(int activeIndex)
     {
@@ -1167,19 +1290,7 @@ public partial class HUDManager : MonoBehaviour
         }
 
         // Keep the armed slot visible inside the scroll view.
-        if (_dockScroll != null && activeIndex >= 0 && _dockSlots.Count > 1)
-        {
-            RectTransform content = _dockScroll.content;
-            RectTransform viewport = _dockScroll.viewport;
-            float contentW = content.rect.width, viewW = viewport.rect.width;
-            if (contentW > viewW)
-            {
-                float slotX = activeIndex * (104f + 8f);
-                float current = _dockScroll.horizontalNormalizedPosition * (contentW - viewW);
-                if (slotX < current || slotX + 104f > current + viewW)
-                    _dockScroll.horizontalNormalizedPosition = Mathf.Clamp01((slotX - viewW / 2f + 52f) / (contentW - viewW));
-            }
-        }
+        ScrollDockTo(activeIndex);
         _slowTimer = 0f;
     }
 
@@ -1189,6 +1300,12 @@ public partial class HUDManager : MonoBehaviour
         if (_coachText == null) return;
         NodePlacementManager npm = NodePlacementManager.Instance;
         string a = UIFactory.HexAccent;
+
+        if (TutorialManager.Instance != null && TutorialManager.Instance.IsActive)
+        {
+            _coachText.text = ""; // the tutorial card gives the instructions
+            return;
+        }
 
         if (npm != null && npm.ArmedIndex >= 0)
         {

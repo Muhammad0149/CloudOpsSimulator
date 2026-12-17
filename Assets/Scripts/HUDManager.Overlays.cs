@@ -174,7 +174,7 @@ public partial class HUDManager
         if (kb.escapeKey.wasPressedThisFrame && IsModalOpen)
         {
             if (IsActive(_helpModal)) CloseHelp();
-            else if (IsActive(_briefingModal)) BeginMission();
+            else if (IsActive(_briefingModal)) BeginMission(_briefingTutorialDefault);
             else if (IsActive(_pauseModal)) CloseModal(_pauseModal);
         }
     }
@@ -226,6 +226,14 @@ public partial class HUDManager
         {
             OpenModal(_helpModal);
         }
+    }
+
+    /// <summary>Closes the inspector and cancels placement/selection before an end screen.</summary>
+    private void ClearWorldInteraction()
+    {
+        NodePlacementManager.Instance?.CancelAll();
+        HideNodeInspector();
+        TooltipManager.Instance?.HideTooltip();
     }
 
     private void SetGameplayHudVisible(bool visible)
@@ -324,7 +332,7 @@ public partial class HUDManager
         {
             string hint = RequestTypeInfo.GetDestinationHint(t);
             string reward = t == RequestType.Malicious ? "" : $" <color={UIFactory.HexDim}>${RequestTypeInfo.GetReward(t):0.00}</color>";
-            sb.Append($"<color={RequestTypeInfo.GetHex(t)}>●</color> <b>{t}</b>{reward}  <color={m}>{hint}</color>\n");
+            sb.Append($"{RequestTypeInfo.GetTag(t)} <b>{t}</b>{reward}  <color={m}>{hint}</color>\n");
         }
 
         TextMeshProUGUI left = UIFactory.CreateText(cols, "Controls", controls, 14.5f, TextAlignmentOptions.TopLeft);
@@ -409,12 +417,38 @@ public partial class HUDManager
 
         RectTransform row = ModalButtonRow(card, 50f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.16f, 0.20f, 0.30f, 1f), GoToMainMenu, 14f);
-        UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", new Color(0.05f, 0.45f, 0.30f, 1f), BeginMission, 17f);
+
+        // Levels with a guided tutorial offer it first time round, and as a replay afterwards.
+        bool hasTutorial = TutorialManager.HasTutorialFor(lvl);
+        _briefingTutorialDefault = hasTutorial && !TutorialManager.IsCompletedFor(lvl);
+        if (hasTutorial)
+        {
+            if (_briefingTutorialDefault)
+            {
+                UIFactory.CreateButton(row, "NoGuide", "PLAY WITHOUT GUIDE", new Color(0.16f, 0.20f, 0.30f, 1f), () => BeginMission(false), 14f);
+                UIFactory.CreateButton(row, "Begin", "START TUTORIAL ►", new Color(0.55f, 0.42f, 0.02f, 1f), () => BeginMission(true), 17f);
+            }
+            else
+            {
+                UIFactory.CreateButton(row, "Replay", "REPLAY TUTORIAL", new Color(0.30f, 0.24f, 0.04f, 1f), () => BeginMission(true), 14f);
+                UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", new Color(0.05f, 0.45f, 0.30f, 1f), () => BeginMission(false), 17f);
+            }
+        }
+        else
+        {
+            UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", new Color(0.05f, 0.45f, 0.30f, 1f), () => BeginMission(false), 17f);
+        }
     }
 
-    private void BeginMission()
+    private bool _briefingTutorialDefault;
+
+    /// <summary>Closes the briefing and starts the level, optionally with the guided tutorial.</summary>
+    public void BeginMission(bool withTutorial)
     {
         CloseModal(_briefingModal);
+        CampaignManager cm = CampaignManager.Instance;
+        if (withTutorial && cm != null && TutorialManager.Begin(cm.CurrentLevel) != null)
+            return;
         ShowAlert("Build your network, then press START (top-left) when ready.", AlertType.Info);
     }
 
@@ -440,6 +474,7 @@ public partial class HUDManager
 
     public void ShowGameOverModal(string reason, float sessionTime, int successful, float goodput, float peakRps, float revenue)
     {
+        ClearWorldInteraction();
         if (_gameOverModal == null) return;
 
         CloseAllModalsImmediate();
@@ -511,6 +546,7 @@ public partial class HUDManager
 
     public void ShowVictoryModal(string title, int stars, int completed, float goodput, float time)
     {
+        ClearWorldInteraction();
         if (_victoryModal == null) return;
 
         CloseAllModalsImmediate();

@@ -85,6 +85,8 @@ public abstract class BaseNode : MonoBehaviour
 
     // Floating World-Space Label
     private GameObject _labelRoot;
+    private const float LabelWorldScale = 0.01f; // canvas units -> world units
+    private const float LabelHeight = 1.25f;      // world units above the node pivot
     private TMP_Text _labelNameText;
     private Image _queueFillBar;
     private Image _queueFillBarBg;
@@ -150,11 +152,13 @@ public abstract class BaseNode : MonoBehaviour
     protected virtual void OnEnable()
     {
         if (!_allNodes.Contains(this)) _allNodes.Add(this);
+        if (_labelRoot != null) _labelRoot.SetActive(true);
     }
 
     protected virtual void OnDisable()
     {
         _allNodes.Remove(this);
+        if (_labelRoot != null) _labelRoot.SetActive(false);
     }
 
     protected virtual void Start()
@@ -208,17 +212,19 @@ public abstract class BaseNode : MonoBehaviour
     /// </summary>
     private void CreateFloatingLabel()
     {
+        // Not parented to the node: the node mesh is often non-uniformly scaled (flat Storage,
+        // thin Load Balancer) and would stretch the billboard. Update() keeps it above the node.
         _labelRoot = new GameObject($"Label_{NodeName}");
-        _labelRoot.transform.SetParent(transform, false);
-        _labelRoot.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+        _labelRoot.transform.position = transform.position + Vector3.up * LabelHeight;
 
         Canvas canvas = _labelRoot.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = 10;
 
         RectTransform canvasRt = _labelRoot.GetComponent<RectTransform>();
-        canvasRt.sizeDelta = new Vector2(2.4f, 0.7f);
-        canvasRt.localScale = Vector3.one * 0.01f;
+        // 260x76 canvas units at 0.01 scale = a 2.6 x 0.76 world-unit plate (readable at default zoom).
+        canvasRt.sizeDelta = new Vector2(260f, 76f);
+        canvasRt.localScale = Vector3.one * LabelWorldScale;
 
         // Disable raycasting so labels don't block node clicks
         CanvasGroup cg = _labelRoot.AddComponent<CanvasGroup>();
@@ -247,7 +253,7 @@ public abstract class BaseNode : MonoBehaviour
 
         _labelNameText = nameObj.GetComponent<TextMeshProUGUI>();
         _labelNameText.alignment = TextAlignmentOptions.Center;
-        _labelNameText.fontSize = 14f;
+        _labelNameText.fontSize = 28f;
         _labelNameText.raycastTarget = false;
         _labelNameText.textWrappingMode = TextWrappingModes.NoWrap;
         _labelNameText.overflowMode = TextOverflowModes.Overflow;
@@ -281,10 +287,25 @@ public abstract class BaseNode : MonoBehaviour
         qTextRt.sizeDelta = Vector2.zero;
         _labelQueueText = qTextObj.GetComponent<TextMeshProUGUI>();
         _labelQueueText.alignment = TextAlignmentOptions.Center;
-        _labelQueueText.fontSize = 8f;
+        _labelQueueText.fontSize = 16f;
         _labelQueueText.raycastTarget = false;
         _labelQueueText.textWrappingMode = TextWrappingModes.NoWrap;
         _labelQueueText.color = new Color(0.88f, 0.91f, 0.96f, 0.95f);
+
+        // Traffic-mix row above the plate: one coloured shape per request type passing through.
+        GameObject mixObj = new GameObject("MixText", typeof(RectTransform), typeof(TextMeshProUGUI));
+        mixObj.transform.SetParent(_labelRoot.transform, false);
+        RectTransform mixRt = mixObj.GetComponent<RectTransform>();
+        mixRt.anchorMin = new Vector2(-0.2f, 1.02f);
+        mixRt.anchorMax = new Vector2(1.2f, 1.5f);
+        mixRt.sizeDelta = Vector2.zero;
+        _labelMixText = mixObj.GetComponent<TextMeshProUGUI>();
+        _labelMixText.alignment = TextAlignmentOptions.Center;
+        _labelMixText.fontSize = 30f;
+        _labelMixText.characterSpacing = 8f;
+        _labelMixText.raycastTarget = false;
+        _labelMixText.textWrappingMode = TextWrappingModes.NoWrap;
+        _labelMixText.text = "";
     }
 
     /// <summary>
@@ -317,7 +338,18 @@ public abstract class BaseNode : MonoBehaviour
         {
             _labelQueueText.text = GetLabelStatusText();
         }
+
+        // Glyphs of the request types flowing through this node, refreshed a few times a second.
+        if (_labelMixText != null && Time.unscaledTime >= _nextMixRefresh)
+        {
+            _nextMixRefresh = Time.unscaledTime + 0.3f;
+            string mix = GetTrafficMixText(true);
+            if (_labelMixText.text != mix) _labelMixText.text = mix;
+        }
     }
+
+    private TextMeshProUGUI _labelMixText;
+    private float _nextMixRefresh;
 
     // ─── Base Plate ──────────────────────────────────
 
@@ -497,6 +529,77 @@ public abstract class BaseNode : MonoBehaviour
     /// Refusal is NOT counted as a drop here: the sender decides whether to try
     /// another route, divert to a Dead-Letter Queue, or drop.
     /// </summary>
+    // ─── Traffic Mix ─────────────────────────────────
+
+    private readonly float[] _recentMix = new float[RequestTypeInfo.All.Length];
+    private const float MixHalfLifeSeconds = 6f;
+
+    /// <summary>Counts a request of this type passing through the node (decays over a few seconds).</summary>
+    public void RecordTraffic(RequestType type)
+    {
+        int i = (int)type;
+        if (i >= 0 && i < _recentMix.Length) _recentMix[i] += 1f;
+    }
+
+    /// <summary>Recent share (0-1) of a request type among the traffic this node has handled.</summary>
+    public float GetMixShare(RequestType type)
+    {
+        float total = 0f;
+        for (int i = 0; i < _recentMix.Length; i++) total += _recentMix[i];
+        int idx = (int)type;
+        return total > 0.01f && idx >= 0 && idx < _recentMix.Length ? _recentMix[idx] / total : 0f;
+    }
+
+    /// <summary>True when the node has handled any traffic in the last few seconds.</summary>
+    public bool HasRecentTraffic
+    {
+        get
+        {
+            float total = 0f;
+            for (int i = 0; i < _recentMix.Length; i++) total += _recentMix[i];
+            return total > 0.3f;
+        }
+    }
+
+    /// <summary>
+    /// Rich-text summary of recent traffic, biggest share first, e.g. "● Static 60%  ■ Read 40%".
+    /// Compact form shows glyphs only (for the floating label).
+    /// </summary>
+    public string GetTrafficMixText(bool compact)
+    {
+        if (!HasRecentTraffic) return "";
+        var types = new List<RequestType>(RequestTypeInfo.All);
+        types.Sort((a, b) => GetMixShare(b).CompareTo(GetMixShare(a)));
+        var sb = new System.Text.StringBuilder();
+        foreach (RequestType t in types)
+        {
+            float share = GetMixShare(t);
+            if (share < 0.05f) continue;
+            if (sb.Length > 0) sb.Append(compact ? " " : "   ");
+            if (compact) sb.Append(RequestTypeInfo.GetTag(t));
+            else sb.Append($"{RequestTypeInfo.GetTag(t)} <color={RequestTypeInfo.GetHex(t)}>{t}</color> {share * 100f:F0}%");
+        }
+        return sb.ToString();
+    }
+
+    private void DecayTrafficMix(float dt)
+    {
+        if (dt <= 0f) return;
+        float k = Mathf.Pow(0.5f, dt / MixHalfLifeSeconds);
+        for (int i = 0; i < _recentMix.Length; i++) _recentMix[i] *= k;
+    }
+
+    /// <summary>
+    /// Every successful hand-off between two nodes goes through here: it updates both
+    /// nodes' traffic mix and draws the packet travelling along the cable.
+    /// </summary>
+    public static void RecordTransfer(BaseNode from, BaseNode to, RequestType type)
+    {
+        if (to != null) to.RecordTraffic(type);
+        if (from is TrafficGeneratorNode) from.RecordTraffic(type); // generators never receive
+        if (from != null && to != null) TrafficVisualizer.Instance?.SpawnPayloadVisual(from, to, type);
+    }
+
     public virtual bool ReceiveRequest(NetworkRequest req)
     {
         if (IncomingQueue.Count >= MaxQueueCapacity) return false;
@@ -571,9 +674,13 @@ public abstract class BaseNode : MonoBehaviour
 
         if (_labelRoot != null && Camera.main != null)
         {
-            _labelRoot.transform.rotation = Camera.main.transform.rotation;
+            Transform lt = _labelRoot.transform;
+            lt.rotation = Camera.main.transform.rotation;
+
+            lt.position = transform.position + Vector3.up * LabelHeight;
         }
 
+        DecayTrafficMix(Time.deltaTime);
         UpdateQueueBar();
         UpdateBasePlate();
 
@@ -599,6 +706,7 @@ public abstract class BaseNode : MonoBehaviour
     protected virtual void OnDestroy()
     {
         _allNodes.Remove(this);
+        if (_labelRoot != null) Destroy(_labelRoot); // the label lives outside the node's hierarchy
     }
 
     protected virtual void ProcessQueue()
@@ -736,7 +844,7 @@ public abstract class BaseNode : MonoBehaviour
             {
                 target = candidate;
                 TotalForwarded++;
-                TrafficVisualizer.Instance?.SpawnPayloadVisual(this, candidate, req.Type);
+                RecordTransfer(this, candidate, req.Type);
                 return true;
             }
         }
@@ -752,7 +860,7 @@ public abstract class BaseNode : MonoBehaviour
         {
             if (OutputNodes[i] is DeadLetterQueueNode dlq && dlq != null && dlq.ReceiveRequest(req))
             {
-                TrafficVisualizer.Instance?.SpawnPayloadVisual(this, dlq, req.Type);
+                RecordTransfer(this, dlq, req.Type);
                 LogVerbose($"[DLQ] {req.Id} diverted from {NodeName} to {dlq.NodeName}.");
                 return true;
             }

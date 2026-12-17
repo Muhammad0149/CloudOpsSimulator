@@ -83,6 +83,28 @@ public static class RequestTypeInfo
     public static string GetHex(RequestType type) => "#" + ColorUtility.ToHtmlStringRGB(GetColor(type));
 
     /// <summary>
+    /// Shape symbol for each type. Packets on the cables use the same shapes, so types can be
+    /// told apart without relying on colour alone. All glyphs exist in the default TMP font.
+    /// </summary>
+    public static string GetGlyph(RequestType type)
+    {
+        switch (type)
+        {
+            case RequestType.Static:    return "●";
+            case RequestType.Read:      return "■";
+            case RequestType.Write:     return "♦";
+            case RequestType.Upload:    return "▲";
+            case RequestType.Search:    return "○";
+            case RequestType.Malicious: return "×";
+            case RequestType.Inference: return "◊";
+            default:                    return "●";
+        }
+    }
+
+    /// <summary>The type's glyph in its colour, as TMP rich text.</summary>
+    public static string GetTag(RequestType type) => $"<color={GetHex(type)}>{GetGlyph(type)}</color>";
+
+    /// <summary>
     /// Where this traffic type should end up — shown in tooltips and the help overlay.
     /// </summary>
     public static string GetDestinationHint(RequestType type)

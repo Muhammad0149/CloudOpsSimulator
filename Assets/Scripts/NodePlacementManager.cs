@@ -178,6 +178,12 @@ public class NodePlacementManager : MonoBehaviour
             return;
         }
 
+        if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowArm(index, out string tutorialReason))
+        {
+            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            return;
+        }
+
         ClearSelection();
         HideContextMenu();
 
@@ -390,6 +396,11 @@ public class NodePlacementManager : MonoBehaviour
         }
 
         Vector3 targetPos = SnapToGrid(hit.point);
+        if (TutorialManager.Instance != null && !TutorialManager.Instance.AdjustPlacement(_armedIndex, ref targetPos, out string tutorialReason))
+        {
+            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            return;
+        }
         if (IsPositionOccupied(targetPos))
         {
             HUDManager.Instance?.ShowAlert("Too close to another node", AlertType.Warning);
@@ -435,6 +446,12 @@ public class NodePlacementManager : MonoBehaviour
     /// <summary>Validates and creates a connection. Returns true on success.</summary>
     public bool TryWire(BaseNode source, BaseNode target)
     {
+        if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowWire(source, target, out string tutorialReason))
+        {
+            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            return false;
+        }
+
         if (!ValidateConnection(source, target, out string reason))
         {
             HUDManager.Instance?.ShowAlert(reason, AlertType.Danger);
@@ -600,6 +617,7 @@ public class NodePlacementManager : MonoBehaviour
         if (RaycastScene(out RaycastHit hit))
         {
             Vector3 targetPos = SnapToGrid(hit.point);
+            TutorialManager.Instance?.SnapPreview(_armedIndex, ref targetPos);
             _ghostPreview.transform.position = targetPos;
             _ghostPreview.SetActive(true);
 

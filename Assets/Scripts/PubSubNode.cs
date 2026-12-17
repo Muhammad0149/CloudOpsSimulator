@@ -40,7 +40,7 @@ public class PubSubNode : BaseNode
             NetworkRequest payload = originalDelivered ? req.CreateFanOutCopy() : req;
             if (subscriber.ReceiveRequest(payload))
             {
-                TrafficVisualizer.Instance?.SpawnPayloadVisual(this, subscriber, req.Type);
+                RecordTransfer(this, subscriber, req.Type);
                 if (!originalDelivered) originalDelivered = true;
             }
         }

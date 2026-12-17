@@ -34,6 +34,9 @@ public class WaveManager : MonoBehaviour
         CampaignManager.Instance == null || CampaignManager.Instance.CurrentMode != GameMode.Campaign;
 
     /// <summary>Remaining grace period time in seconds.</summary>
+    /// <summary>While true (guided tutorial), the preparation countdown is frozen.</summary>
+    public bool HoldPreparation { get; set; }
+
     public float GraceTimeRemaining => Mathf.Max(0f, GracePeriodSeconds - _graceTimer);
 
     /// <summary>0-1 progress through the current wave.</summary>
@@ -59,6 +62,7 @@ public class WaveManager : MonoBehaviour
 
         if (!_graceComplete)
         {
+            if (HoldPreparation) return;
             _graceTimer += Time.deltaTime;
             if (_graceTimer >= GracePeriodSeconds)
             {
@@ -80,6 +84,11 @@ public class WaveManager : MonoBehaviour
     public void StartTrafficNow()
     {
         if (_graceComplete) return;
+        if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowStartTraffic)
+        {
+            HUDManager.Instance?.ShowAlert("Tutorial: finish building the network first — follow the card on the left.", AlertType.Info);
+            return;
+        }
         _graceTimer = GracePeriodSeconds;
         BeginTraffic();
     }

@@ -55,6 +55,7 @@ public static class UIFactory
     private static Sprite _circle;
     private static Sprite _star;
     private static Sprite _softGlow;
+    private static Sprite _roundedFrame;
     private static Material _unlit;
 
     /// <summary>9-sliced rounded rectangle (12px corners).</summary>
@@ -95,6 +96,87 @@ public static class UIFactory
         }
     }
 
+    /// <summary>9-sliced rounded outline (3px stroke), used for highlight frames.</summary>
+    public static Sprite RoundedFrameSprite
+    {
+        get
+        {
+            if (_roundedFrame == null) _roundedFrame = CreateRoundedSprite(64, 12f, 16, 3f);
+            return _roundedFrame;
+        }
+    }
+
+    // ─── Request-type packet shapes ──────────────────
+    // Same shapes as RequestTypeInfo.GetGlyph: ● ■ ♦ ▲ ○ × ◊
+
+    private static Sprite[] _packetSprites;
+
+    /// <summary>White shape sprite for a request type (tint it with the type colour).</summary>
+    public static Sprite GetPacketSprite(RequestType type)
+    {
+        if (_packetSprites == null)
+        {
+            _packetSprites = new Sprite[RequestTypeInfo.All.Length];
+            for (int i = 0; i < _packetSprites.Length; i++)
+                _packetSprites[i] = CreateSdfSprite(64, "Packet_" + (RequestType)i, PacketShapeSdf((RequestType)i));
+        }
+        int idx = (int)type;
+        return idx >= 0 && idx < _packetSprites.Length ? _packetSprites[idx] : _packetSprites[0];
+    }
+
+    /// <summary>Signed distance (in -1..1 sprite space, negative = inside) for each packet shape.</summary>
+    private static System.Func<Vector2, float> PacketShapeSdf(RequestType type)
+    {
+        switch (type)
+        {
+            case RequestType.Read: // square
+                return p => { Vector2 d = new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y)) - new Vector2(0.62f, 0.62f);
+                              return new Vector2(Mathf.Max(d.x, 0f), Mathf.Max(d.y, 0f)).magnitude + Mathf.Min(Mathf.Max(d.x, d.y), 0f) - 0.12f; };
+            case RequestType.Write: // diamond
+                return p => (Mathf.Abs(p.x) + Mathf.Abs(p.y) - 0.92f) * 0.7071f;
+            case RequestType.Upload: // triangle (pointing up)
+                return p =>
+                {
+                    Vector2 q = new Vector2(Mathf.Abs(p.x), p.y + 0.25f);
+                    float edge = (q.x * 0.866f + (q.y - 0.95f) * 0.5f);
+                    return Mathf.Max(edge, -q.y - 0.45f);
+                };
+            case RequestType.Search: // ring
+                return p => Mathf.Abs(p.magnitude - 0.68f) - 0.18f;
+            case RequestType.Malicious: // cross
+                return p =>
+                {
+                    Vector2 r = new Vector2(Mathf.Abs(p.x + p.y), Mathf.Abs(p.x - p.y)) * 0.7071f;
+                    float a = Mathf.Max(r.x - 0.2f, r.y - 0.88f);
+                    float b = Mathf.Max(r.y - 0.2f, r.x - 0.88f);
+                    return Mathf.Min(a, b);
+                };
+            case RequestType.Inference: // hollow diamond
+                return p => Mathf.Abs((Mathf.Abs(p.x) + Mathf.Abs(p.y) - 0.78f) * 0.7071f) - 0.13f;
+            default: // Static: circle
+                return p => p.magnitude - 0.78f;
+        }
+    }
+
+    private static Sprite CreateSdfSprite(int size, string name, System.Func<Vector2, float> sdf)
+    {
+        Texture2D tex = NewTexture(size, size, name);
+        Color32[] px = new Color32[size * size];
+        float pixel = 2f / size; // one pixel in -1..1 space
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                Vector2 p = new Vector2((x + 0.5f) / size * 2f - 1f, (y + 0.5f) / size * 2f - 1f);
+                float a = Mathf.Clamp01(0.5f - sdf(p) / pixel);
+                px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255f));
+            }
+        }
+        tex.SetPixels32(px);
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+    }
+
     /// <summary>Radial soft glow, used for decorative backgrounds.</summary>
     public static Sprite SoftGlowSprite
     {
@@ -133,7 +215,7 @@ public static class UIFactory
         return tex;
     }
 
-    private static Sprite CreateRoundedSprite(int size, float radius, int border)
+    private static Sprite CreateRoundedSprite(int size, float radius, int border, float stroke = 0f)
     {
         Texture2D tex = NewTexture(size, size, "RoundedRect");
         Color32[] px = new Color32[size * size];
@@ -148,6 +230,7 @@ public static class UIFactory
                 float ox = Mathf.Max(px0, 0f), oy = Mathf.Max(py0, 0f);
                 float dist = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(px0, py0), 0f) - radius;
                 float a = Mathf.Clamp01(0.5f - dist);
+                if (stroke > 0f) a *= Mathf.Clamp01(dist + stroke + 0.5f); // hollow: keep only the outer band
                 px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255f));
             }
         }

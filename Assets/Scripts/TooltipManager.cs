@@ -142,6 +142,9 @@ public class TooltipManager : MonoBehaviour
                 sb.Append($"   <color={UIFactory.HexMuted}>Upkeep</color> <b>${n.GetCurrentUpkeepPerMinute():F0}/m</b>");
         }
 
+        string mix = n.GetTrafficMixText(false);
+        if (!string.IsNullOrEmpty(mix)) sb.Append($"\n{mix}");
+
         int outs = n.ValidOutputCount;
         if (!n.IsTerminal)
         {

@@ -130,7 +130,7 @@ public class CircuitBreaker : MonoBehaviour
         if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.ReceiveRequest(req))
         {
             VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f), true);
-            TrafficVisualizer.Instance?.SpawnPayloadVisual(contextNode, FallbackNode, req.Type);
+            BaseNode.RecordTransfer(contextNode, FallbackNode, req.Type);
             return;
         }
 

@@ -134,7 +134,8 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.Place(kicker.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(4f, -40f), new Vector2(0f, 30f));
 
         TextMeshProUGUI title = Text(column, "Title",
-            $"<color=#F1F5F9><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>", 112f, TextAlignmentOptions.TopLeft);
+            $"<color=#F1F5F9><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>", 100f, TextAlignmentOptions.TopLeft);
+        title.textWrappingMode = TextWrappingModes.NoWrap;
         UIFactory.Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -70f), new Vector2(0f, 130f));
         if (TitleText == null) TitleText = title;
 
@@ -228,7 +229,7 @@ public class MainMenuManager : MonoBehaviour
         foreach (RequestType t in RequestTypeInfo.All)
         {
             string reward = t == RequestType.Malicious ? $"<color={UIFactory.HexBad}>block it</color>" : $"<color={UIFactory.HexGold}>${RequestTypeInfo.GetReward(t):0.00}</color>";
-            sb.Append($"<color={RequestTypeInfo.GetHex(t)}>●</color>  <b>{t}</b>  {reward}\n<size=85%><color={UIFactory.HexMuted}>     {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
+            sb.Append($"{RequestTypeInfo.GetTag(t)}  <b>{t}</b>  {reward}\n<size=85%><color={UIFactory.HexMuted}>     {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
         }
         TextMeshProUGUI list = Text(card.transform, "Types", sb.ToString().TrimEnd(), 17f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary);
         list.lineSpacing = 6f;
@@ -307,6 +308,7 @@ public class MainMenuManager : MonoBehaviour
         int stars = cm != null ? cm.GetLevelStars(level.LevelNumber) : 0;
 
         Image card = UIFactory.CreatePanel(parent, $"Card_{level.LevelNumber}", unlocked ? UIFactory.PanelRaised : new Color(0.03f, 0.045f, 0.08f, 0.95f));
+        UIFactory.EqualColumn(card); // same width for every card regardless of text length
         UIFactory.AddOutline(card, unlocked ? new Color(0.16f, 0.24f, 0.38f, 1f) : new Color(0.10f, 0.13f, 0.20f, 1f));
         VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
         v.padding = new RectOffset(22, 22, 20, 20);
@@ -392,7 +394,7 @@ public class MainMenuManager : MonoBehaviour
         sb.Append($"<color={a}><b>REQUEST TYPES</b></color>\n");
         foreach (RequestType t in RequestTypeInfo.All)
         {
-            sb.Append($"<color={RequestTypeInfo.GetHex(t)}>●</color> <b>{t}</b>  <color={UIFactory.HexDim}>{RequestTypeInfo.GetDeadline(t):0}s SLO</color>\n");
+            sb.Append($"{RequestTypeInfo.GetTag(t)} <b>{t}</b>  <color={UIFactory.HexDim}>{RequestTypeInfo.GetDeadline(t):0}s SLO</color>\n");
             sb.Append($"<size=88%><color={m}>    {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
         }
 

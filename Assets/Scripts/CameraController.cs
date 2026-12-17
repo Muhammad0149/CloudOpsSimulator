@@ -138,7 +138,28 @@ public class CameraController : MonoBehaviour
             maxDist = Mathf.Max(maxDist, Vector3.Distance(center, node.transform.position));
 
         float desiredY = Mathf.Clamp(maxDist * 1.8f + 10f, MinY, MaxY);
-        _targetPosition = new Vector3(center.x, desiredY, center.z - desiredY * 0.55f);
+        FocusOn(center, desiredY);
+    }
+
+    /// <summary>
+    /// Smoothly moves the camera so the given ground point is centred on screen,
+    /// keeping the current viewing angle. Height defaults to the current height.
+    /// </summary>
+    public void FocusOn(Vector3 groundPoint, float height = -1f)
+    {
+        float y = height > 0f ? Mathf.Clamp(height, MinY, MaxY) : _targetPosition.y;
+        Vector3 fwd = transform.forward;
+        if (fwd.y > -0.05f)
+        {
+            _targetPosition = new Vector3(groundPoint.x, y, groundPoint.z);
+            return;
+        }
+        // Walk back along the view ray from the ground point until we reach the target height.
+        float t = (y - groundPoint.y) / -fwd.y;
+        Vector3 pos = new Vector3(groundPoint.x, groundPoint.y, groundPoint.z) - fwd * t;
+        pos.x = Mathf.Clamp(pos.x, -PanLimit.x, PanLimit.x);
+        pos.z = Mathf.Clamp(pos.z, -PanLimit.y, PanLimit.y);
+        _targetPosition = pos;
     }
 
     // ─── Speed Control moved to NetworkTelemetry ─────────────────
