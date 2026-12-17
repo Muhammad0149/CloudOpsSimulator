@@ -146,7 +146,7 @@ public class VFXManager : MonoBehaviour
         tmp.fontSize = 20f;
         tmp.alignment = TextAlignmentOptions.Center;
         tmp.raycastTarget = false;
-        tmp.enableWordWrapping = false;
+        tmp.textWrappingMode = TextWrappingModes.NoWrap;
         tmp.outlineWidth = 0.15f;
         tmp.outlineColor = new Color32(0, 0, 0, 180);
 

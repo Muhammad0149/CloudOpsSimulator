@@ -25,6 +25,8 @@ public class CameraController : MonoBehaviour
 
     private void Update()
     {
+        if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver) return;
+
         Vector3 pos = _targetPosition;
 
         // Calculate screen-relative planar directions so WASD always moves relative to the view

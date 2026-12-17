@@ -1,0 +1,38 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level1_HelloCloud
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 1
+  LevelTitle: Hello Cloud
+  Description: Deploy compute workers and S3-compatible storage nodes to process incoming static and upload traffic.
+  ArchitecturalTip: Compute nodes cannot finalize STATIC or UPLOAD payloads alone—wire them downstream to Storage!
+  StartingBudget: 1000
+  UpkeepMultiplier: 1
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 5
+  RequestsPerSecond: 1.5
+  MaliciousChance: 0.0
+  StaticChance: 0.5
+  ReadChance: 0.0
+  WriteChance: 0.0
+  UploadChance: 0.5
+  SearchChance: 0.0
+  TargetSuccessfulRequests: 30
+  TargetBlockedAttacks: 0
+  TargetGoodputPercentage: 80.0
+  TargetBudget: 0
+  MaxAllowedBreaches: 1
+  TimeLimitSeconds: 0.0

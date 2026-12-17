@@ -49,7 +49,6 @@ public abstract class BaseNode : MonoBehaviour
 
     // Spawn Animation
     private Vector3 _targetScale;
-    private bool _spawnAnimComplete = false;
 
     // Subclasses override this to say what they should be called by default.
     protected virtual string DefaultNodeName => "Base Node";
@@ -117,7 +116,6 @@ public abstract class BaseNode : MonoBehaviour
         }
 
         transform.localScale = _targetScale;
-        _spawnAnimComplete = true;
 
         // Spawn particle burst
         VFXManager.Instance?.SpawnParticleBurst(transform.position, NodeColor, 10, 1.5f, 0.06f);
@@ -173,7 +171,7 @@ public abstract class BaseNode : MonoBehaviour
         _labelNameText.alignment = TextAlignmentOptions.Center;
         _labelNameText.fontSize = 14f;
         _labelNameText.raycastTarget = false;
-        _labelNameText.enableWordWrapping = false;
+        _labelNameText.textWrappingMode = TextWrappingModes.NoWrap;
         _labelNameText.overflowMode = TextOverflowModes.Overflow;
         UpdateLabelText();
 
@@ -213,7 +211,7 @@ public abstract class BaseNode : MonoBehaviour
         _labelQueueText.alignment = TextAlignmentOptions.Center;
         _labelQueueText.fontSize = 8f;
         _labelQueueText.raycastTarget = false;
-        _labelQueueText.enableWordWrapping = false;
+        _labelQueueText.textWrappingMode = TextWrappingModes.NoWrap;
         _labelQueueText.color = new Color(0.88f, 0.91f, 0.96f, 0.95f);
     }
 
@@ -510,15 +508,26 @@ public abstract class BaseNode : MonoBehaviour
 
     protected virtual void ForwardRequest(NetworkRequest req)
     {
+        if (TryGetComponent<CircuitBreaker>(out var breaker))
+        {
+            if (!breaker.CanForward())
+            {
+                breaker.HandleBlockedRequest(req, this);
+                return;
+            }
+        }
+
         foreach (var node in OutputNodes)
         {
-            if (node.ReceiveRequest(req))
+            if (node != null && node.ReceiveRequest(req))
             {
+                breaker?.RecordSuccess();
                 TrafficVisualizer.Instance?.SpawnPayloadVisual(transform.position, node.transform.position, req.Type);
                 return;
             }
         }
 
+        breaker?.RecordFailure();
         Debug.LogWarning($"[DROP] No downstream node could accept request {req.Id} from {NodeName}.");
         NetworkTelemetry.Instance?.RegisterDrop();
     }

@@ -13,6 +13,7 @@ GameObject:
   - component: {fileID: 4668389683973161221}
   - component: {fileID: 1068921469553376773}
   - component: {fileID: 5646160537801508991}
+  - component: {fileID: 2927891693088355306}
   m_Layer: 0
   m_Name: Load Balancer
   m_TagString: Untagged
@@ -128,6 +129,30 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LoadBalancerNode
   NodeName: Base Node
+  NodeColor: {r: 1, g: 1, b: 1, a: 1}
   MaxQueueCapacity: 10
   ProcessingRatePerSecond: 2
   OutputNodes: []
+  PurchaseCost: 200
+  BaseUpkeepPerMinute: 15
+  Tier: 1
+--- !u!114 &2927891693088355306
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6438263155643759130}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ac78413835ba4578868222d0974f33ad, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CircuitBreaker
+  State: 0
+  FailureThreshold: 0.5
+  ConsecutiveFailuresToTrip: 4
+  CooldownDuration: 6
+  ProbesRequiredToClose: 2
+  FallbackNode: {fileID: 0}
+  TripCount: 0
+  CurrentFailureRate: 0

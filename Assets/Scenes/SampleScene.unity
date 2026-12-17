@@ -658,7 +658,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::HUDManager
   HudContainer: {fileID: 1877799395}
   StatTextTemplate: {fileID: 934109280}
-  Spacing: 60
+  Spacing: 20
   TitleText: {fileID: 0}
   QuickbarContainer: {fileID: 0}
   ControlsHintText: {fileID: 0}
@@ -669,12 +669,12 @@ MonoBehaviour:
     Type: 1
   - Label: Goodput
     Type: 2
-  - Label: Drops
-    Type: 3
-  - Label: Breaches
-    Type: 4
   - Label: Reputation
     Type: 3
+  - Label: Drops
+    Type: 4
+  - Label: Breaches
+    Type: 5
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -781,6 +781,15 @@ MonoBehaviour:
   StoragePrefab: {fileID: 9053271614704087193, guid: e432c65a63c5c3a43835ab2b4ea8b2ad, type: 3}
   DatabasePrefab: {fileID: 7219477949338011700, guid: 3564041120a3dbd4ca4bff92a23f180c, type: 3}
   CachePrefab: {fileID: 3183770145906086534, guid: f1dd35b6bd2e46c429d5b1d65843b1f7, type: 3}
+  MessageQueuePrefab: {fileID: 7191772154342886813, guid: edc66e368a28432e96a7b2b8949cc4dc, type: 3}
+  GpuClusterPrefab: {fileID: 7191772154342886813, guid: b0231304b3a343cc90f7e95fabdd0aa6, type: 3}
+  SearchEnginePrefab: {fileID: 7191772154342886813, guid: 81f9fb80ccf741199ca00c8495a058d3, type: 3}
+  AuthPrefab: {fileID: 7191772154342886813, guid: 3d60d24a1d9f47959ea85ea469253419, type: 3}
+  ApiGatewayPrefab: {fileID: 7191772154342886813, guid: 433c7292931f49c88fa32c482e4e0f00, type: 3}
+  ServerlessPrefab: {fileID: 7191772154342886813, guid: cd27d550fa2a40929d67b2b4b11d334e, type: 3}
+  DeadLetterQueuePrefab: {fileID: 7191772154342886813, guid: 1225aee1262c4713b6998fe48c0b870f, type: 3}
+  PubSubPrefab: {fileID: 7191772154342886813, guid: fb0196c0c3bc4b638f06a3d46f85f1df, type: 3}
+  ReadReplicaPrefab: {fileID: 7191772154342886813, guid: 07da24f167cb4aaa807cd7beb6071198, type: 3}
   CableMaterial: {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
 --- !u!4 &834483612
 Transform:

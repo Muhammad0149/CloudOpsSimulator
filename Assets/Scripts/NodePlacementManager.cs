@@ -7,15 +7,26 @@ public class NodePlacementManager : MonoBehaviour
 {
     public static NodePlacementManager Instance { get; private set; }
 
-    [Header("Node Prefabs (Keys 1-8)")]
-    public GameObject ClientGeneratorPrefab; // 1
-    public GameObject LoadBalancerPrefab;     // 2
-    public GameObject ComputePrefab;          // 3
-    public GameObject FirewallPrefab;         // 4
-    public GameObject CdnPrefab;              // 5
-    public GameObject StoragePrefab;          // 6
-    public GameObject DatabasePrefab;         // 7
-    public GameObject CachePrefab;            // 8
+    [Header("Core Node Prefabs (Keys 1-8)")]
+    public GameObject ClientGeneratorPrefab; // 0
+    public GameObject LoadBalancerPrefab;     // 1
+    public GameObject ComputePrefab;          // 2
+    public GameObject FirewallPrefab;         // 3
+    public GameObject CdnPrefab;              // 4
+    public GameObject StoragePrefab;          // 5
+    public GameObject DatabasePrefab;         // 6
+    public GameObject CachePrefab;            // 7
+
+    [Header("Advanced Node Prefabs (Keys 9, 0, Y-K)")]
+    public GameObject MessageQueuePrefab;     // 8
+    public GameObject GpuClusterPrefab;       // 9
+    public GameObject SearchEnginePrefab;     // 10
+    public GameObject AuthPrefab;             // 11
+    public GameObject ApiGatewayPrefab;       // 12
+    public GameObject ServerlessPrefab;       // 13
+    public GameObject DeadLetterQueuePrefab;  // 14
+    public GameObject PubSubPrefab;           // 15
+    public GameObject ReadReplicaPrefab;      // 16
 
     [Header("Wiring Visuals")]
     public Material CableMaterial;
@@ -58,8 +69,98 @@ public class NodePlacementManager : MonoBehaviour
             case 5: return StoragePrefab;
             case 6: return DatabasePrefab;
             case 7: return CachePrefab;
+            case 8: return MessageQueuePrefab;
+            case 9: return GpuClusterPrefab;
+            case 10: return SearchEnginePrefab;
+            case 11: return AuthPrefab;
+            case 12: return ApiGatewayPrefab;
+            case 13: return ServerlessPrefab;
+            case 14: return DeadLetterQueuePrefab;
+            case 15: return PubSubPrefab;
+            case 16: return ReadReplicaPrefab;
             default: return null;
         }
+    }
+
+    public float GetDefaultCostForIndex(int index)
+    {
+        switch (index)
+        {
+            case 0: return 0f;
+            case 1: return 150f;
+            case 2: return 200f;
+            case 3: return 150f;
+            case 4: return 250f;
+            case 5: return 300f;
+            case 6: return 350f;
+            case 7: return 200f;
+            case 8: return 200f;
+            case 9: return 400f;
+            case 10: return 300f;
+            case 11: return 220f;
+            case 12: return 200f;
+            case 13: return 100f;
+            case 14: return 180f;
+            case 15: return 220f;
+            case 16: return 250f;
+            default: return 200f;
+        }
+    }
+
+    public string GetNodeNameByIndex(int index)
+    {
+        switch (index)
+        {
+            case 0: return "Traffic Generator";
+            case 1: return "Load Balancer";
+            case 2: return "Compute Node";
+            case 3: return "Firewall";
+            case 4: return "CDN";
+            case 5: return "Storage";
+            case 6: return "Database";
+            case 7: return "Cache";
+            case 8: return "Message Queue";
+            case 9: return "GPU Cluster";
+            case 10: return "Search Engine";
+            case 11: return "Identity Provider";
+            case 12: return "API Gateway";
+            case 13: return "Serverless Function";
+            case 14: return "Dead-Letter Queue";
+            case 15: return "Pub/Sub Topic";
+            case 16: return "Read Replica";
+            default: return "Node";
+        }
+    }
+
+    public GameObject CreateProceduralNodeInstance(int index, Vector3 position)
+    {
+        GameObject obj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        obj.transform.position = position;
+        obj.name = GetNodeNameByIndex(index);
+
+        switch (index)
+        {
+            case 0: obj.AddComponent<TrafficGeneratorNode>(); break;
+            case 1: obj.AddComponent<LoadBalancerNode>(); break;
+            case 2: obj.AddComponent<ComputeNode>(); break;
+            case 3: obj.AddComponent<FirewallNode>(); break;
+            case 4: obj.AddComponent<CDNNode>(); break;
+            case 5: obj.AddComponent<StorageNode>(); break;
+            case 6: obj.AddComponent<DatabaseNode>(); break;
+            case 7: obj.AddComponent<CacheNode>(); break;
+            case 8: obj.AddComponent<MessageQueueNode>(); break;
+            case 9: obj.AddComponent<GPUClusterNode>(); break;
+            case 10: obj.AddComponent<SearchEngineNode>(); break;
+            case 11: obj.AddComponent<AuthNode>(); break;
+            case 12: obj.AddComponent<ApiGatewayNode>(); break;
+            case 13: obj.AddComponent<ServerlessNode>(); break;
+            case 14: obj.AddComponent<DeadLetterQueueNode>(); break;
+            case 15: obj.AddComponent<PubSubNode>(); break;
+            case 16: obj.AddComponent<ReadReplicaNode>(); break;
+            default: obj.AddComponent<ComputeNode>(); break;
+        }
+
+        return obj;
     }
 
     /// <summary>
@@ -67,6 +168,14 @@ public class NodePlacementManager : MonoBehaviour
     /// </summary>
     public void SelectNodeToPlace(int index)
     {
+        if (CampaignManager.Instance != null && !CampaignManager.Instance.IsNodeAllowed(index))
+        {
+            string nodeName = GetNodeNameByIndex(index);
+            HUDManager.Instance?.ShowAlert($"Service '{nodeName}' is locked in this scenario!");
+            Debug.LogWarning($"[PLACEMENT LOCKED] Service index {index} ('{nodeName}') is locked for current scenario.");
+            return;
+        }
+
         if (_armedIndex == index)
         {
             // Toggle off if already selected
@@ -98,6 +207,18 @@ public class NodePlacementManager : MonoBehaviour
 
     private void Update()
     {
+        if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver)
+        {
+            if (_ghostPreview != null) DestroyGhost();
+            if (_isDragging)
+            {
+                _isDragging = false;
+                _dragSourceNode = null;
+                if (_dragLine != null) _dragLine.enabled = false;
+            }
+            return;
+        }
+
         HandleKeyboardInput();
         HandleMouseInput();
         UpdateGhostPreview();
@@ -108,6 +229,7 @@ public class NodePlacementManager : MonoBehaviour
     {
         if (Keyboard.current == null) return;
 
+        // Number keys (0-9)
         if (Keyboard.current.digit1Key.wasPressedThisFrame) SelectNodeToPlace(0);
         if (Keyboard.current.digit2Key.wasPressedThisFrame) SelectNodeToPlace(1);
         if (Keyboard.current.digit3Key.wasPressedThisFrame) SelectNodeToPlace(2);
@@ -116,6 +238,17 @@ public class NodePlacementManager : MonoBehaviour
         if (Keyboard.current.digit6Key.wasPressedThisFrame) SelectNodeToPlace(5);
         if (Keyboard.current.digit7Key.wasPressedThisFrame) SelectNodeToPlace(6);
         if (Keyboard.current.digit8Key.wasPressedThisFrame) SelectNodeToPlace(7);
+        if (Keyboard.current.digit9Key.wasPressedThisFrame) SelectNodeToPlace(8);
+        if (Keyboard.current.digit0Key.wasPressedThisFrame) SelectNodeToPlace(9);
+
+        // Extended letters (Y, U, I, O, P, J, K)
+        if (Keyboard.current.yKey.wasPressedThisFrame) SelectNodeToPlace(10);
+        if (Keyboard.current.uKey.wasPressedThisFrame) SelectNodeToPlace(11);
+        if (Keyboard.current.iKey.wasPressedThisFrame) SelectNodeToPlace(12);
+        if (Keyboard.current.oKey.wasPressedThisFrame) SelectNodeToPlace(13);
+        if (Keyboard.current.pKey.wasPressedThisFrame) SelectNodeToPlace(14);
+        if (Keyboard.current.jKey.wasPressedThisFrame) SelectNodeToPlace(15);
+        if (Keyboard.current.kKey.wasPressedThisFrame) SelectNodeToPlace(16);
 
         if (Keyboard.current.escapeKey.wasPressedThisFrame)
         {
@@ -165,7 +298,7 @@ public class NodePlacementManager : MonoBehaviour
             {
                 BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
 
-                if (_armedPrefab != null)
+                if (_armedIndex >= 0)
                 {
                     // Placement mode
                     if (hitNode != null)
@@ -183,23 +316,30 @@ public class NodePlacementManager : MonoBehaviour
                         return;
                     }
 
-                    BaseNode prefabNode = _armedPrefab.GetComponent<BaseNode>();
-                    float cost = prefabNode != null ? prefabNode.PurchaseCost : 0f;
+                    float cost = _armedPrefab != null
+                        ? (_armedPrefab.GetComponent<BaseNode>()?.PurchaseCost ?? GetDefaultCostForIndex(_armedIndex))
+                        : GetDefaultCostForIndex(_armedIndex);
+
                     if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.Budget < cost)
                     {
-                        Debug.LogWarning($"[BUDGET] Cannot afford {_armedPrefab.name}! Needed: ${cost:N0}, Current: ${NetworkTelemetry.Instance.Budget:N0}");
+                        string nodeDisplayName = _armedPrefab != null ? _armedPrefab.name : GetNodeNameByIndex(_armedIndex);
+                        Debug.LogWarning($"[BUDGET] Cannot afford {nodeDisplayName}! Needed: ${cost:N0}, Current: ${NetworkTelemetry.Instance.Budget:N0}");
                         HUDManager.Instance?.ShowAlert($"Insufficient Budget! Needed ${cost:N0}");
                         return;
                     }
 
-                    GameObject spawnedObj = Instantiate(_armedPrefab, targetPos, Quaternion.identity);
+                    GameObject spawnedObj = _armedPrefab != null
+                        ? Instantiate(_armedPrefab, targetPos, Quaternion.identity)
+                        : CreateProceduralNodeInstance(_armedIndex, targetPos);
+
                     BaseNode spawnedNode = spawnedObj.GetComponent<BaseNode>();
                     if (spawnedNode != null)
                     {
                         NetworkTelemetry.Instance?.DeductCost(spawnedNode.PurchaseCost);
                         UndoManager.Instance?.RecordPlacement(spawnedObj, spawnedNode.PurchaseCost);
                     }
-                    Debug.Log($"[PLACEMENT] Deployed {_armedPrefab.name} at {targetPos} for ${cost:N0}.");
+                    string placedName = _armedPrefab != null ? _armedPrefab.name : GetNodeNameByIndex(_armedIndex);
+                    Debug.Log($"[PLACEMENT] Deployed {placedName} at {targetPos} for ${cost:N0}.");
 
                     // Apply wave scaling to newly placed generators
                     if (spawnedNode is TrafficGeneratorNode && WaveManager.Instance != null)
@@ -242,7 +382,13 @@ public class NodePlacementManager : MonoBehaviour
                     BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
                     if (hitNode != null && hitNode != _dragSourceNode)
                     {
-                        if (!_dragSourceNode.OutputNodes.Contains(hitNode))
+                        if (!ValidateConnection(_dragSourceNode, hitNode, out string reason))
+                        {
+                            Debug.LogWarning($"[WIRING REJECTED] {reason}");
+                            HUDManager.Instance?.ShowAlert(reason);
+                            VFXManager.Instance?.SpawnDropEffect(hitNode.transform.position);
+                        }
+                        else
                         {
                             _dragSourceNode.OutputNodes.Add(hitNode);
                             CreateCableVisual(_dragSourceNode, hitNode);
@@ -267,7 +413,13 @@ public class NodePlacementManager : MonoBehaviour
                 }
                 else if (_selectedSourceNode != clickedNode)
                 {
-                    if (!_selectedSourceNode.OutputNodes.Contains(clickedNode))
+                    if (!ValidateConnection(_selectedSourceNode, clickedNode, out string reason))
+                    {
+                        Debug.LogWarning($"[WIRING REJECTED] {reason}");
+                        HUDManager.Instance?.ShowAlert(reason);
+                        VFXManager.Instance?.SpawnDropEffect(clickedNode.transform.position);
+                    }
+                    else
                     {
                         _selectedSourceNode.OutputNodes.Add(clickedNode);
                         CreateCableVisual(_selectedSourceNode, clickedNode);
@@ -347,18 +499,85 @@ public class NodePlacementManager : MonoBehaviour
         return false;
     }
 
-    private void CreateCableVisual(BaseNode fromNode, BaseNode toNode)
+    public void CreateCableVisual(BaseNode fromNode, BaseNode toNode)
     {
         GameObject cableObj = new GameObject($"Cable_{fromNode.NodeName}_to_{toNode.NodeName}");
         CableLink cable = cableObj.AddComponent<CableLink>();
         cable.Initialize(fromNode, toNode, CableMaterial);
     }
 
+    /// <summary>
+    /// Validates whether a connection between source and target obeys architectural tier rules.
+    /// </summary>
+    public static bool ValidateConnection(BaseNode source, BaseNode target, out string reason)
+    {
+        if (source == null || target == null)
+        {
+            reason = "Invalid node reference.";
+            return false;
+        }
+
+        if (source == target)
+        {
+            reason = "Cannot connect a node to itself.";
+            return false;
+        }
+
+        if (source.OutputNodes.Contains(target))
+        {
+            reason = $"{source.NodeName} is already connected to {target.NodeName}.";
+            return false;
+        }
+
+        // Rule 1: Ingress traffic cannot bypass security/routing to hit data tier directly
+        if (source is TrafficGeneratorNode)
+        {
+            if (target is DatabaseNode || target is ReadReplicaNode || target is StorageNode || target is SearchEngineNode)
+            {
+                reason = "Tier Violation: Public Ingress cannot connect directly to internal Databases or Storage. Route through a Firewall, API Gateway, or Load Balancer first.";
+                return false;
+            }
+        }
+
+        // Rule 2: Load Balancers operate at Layer 7 / HTTP. Cannot connect directly to raw DB or Storage without Compute/Cache
+        if (source is LoadBalancerNode)
+        {
+            if (target is DatabaseNode || target is StorageNode)
+            {
+                reason = "Tier Violation: Load Balancers cannot wire directly to Databases or Storage. Connect through a Compute Node, Serverless, or Cache.";
+                return false;
+            }
+        }
+
+        // Rule 3: Data persistence tier cannot route traffic backwards into Ingress
+        if (source is DatabaseNode || source is StorageNode || source is ReadReplicaNode)
+        {
+            if (target is TrafficGeneratorNode)
+            {
+                reason = "Topology Error: Data persistence tier cannot route traffic backwards into Ingress.";
+                return false;
+            }
+        }
+
+        // Rule 4: Dead-Letter Queue is a terminal sink for failed/dropped payloads
+        if (source is DeadLetterQueueNode)
+        {
+            if (target is TrafficGeneratorNode)
+            {
+                reason = "Topology Error: Dead-Letter Queue cannot route backwards into Ingress.";
+                return false;
+            }
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
     // ─── Ghost Preview System ─────────────────────────
 
     private void UpdateGhostPreview()
     {
-        if (_armedPrefab == null || Mouse.current == null)
+        if (_armedIndex < 0 || Mouse.current == null)
         {
             if (_ghostPreview != null) _ghostPreview.SetActive(false);
             return;
@@ -370,8 +589,9 @@ public class NodePlacementManager : MonoBehaviour
             return;
         }
 
-        // Lazy-create ghost when prefab changes
-        if (_ghostPreview == null || _ghostPreview.name != $"Ghost_{_armedPrefab.name}")
+        string expectedGhostName = _armedPrefab != null ? $"Ghost_{_armedPrefab.name}" : $"Ghost_{GetNodeNameByIndex(_armedIndex)}";
+        // Lazy-create ghost when armed node changes
+        if (_ghostPreview == null || _ghostPreview.name != expectedGhostName)
         {
             DestroyGhost();
             CreateGhost();
@@ -388,8 +608,9 @@ public class NodePlacementManager : MonoBehaviour
 
             // Validity check
             bool occupied = IsPositionOccupied(targetPos);
-            BaseNode prefabNode = _armedPrefab.GetComponent<BaseNode>();
-            float cost = prefabNode != null ? prefabNode.PurchaseCost : 0f;
+            float cost = _armedPrefab != null
+                ? (_armedPrefab.GetComponent<BaseNode>()?.PurchaseCost ?? GetDefaultCostForIndex(_armedIndex))
+                : GetDefaultCostForIndex(_armedIndex);
             bool canAfford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= cost;
             bool valid = !occupied && canAfford;
 
@@ -413,8 +634,16 @@ public class NodePlacementManager : MonoBehaviour
 
     private void CreateGhost()
     {
-        _ghostPreview = Instantiate(_armedPrefab);
-        _ghostPreview.name = $"Ghost_{_armedPrefab.name}";
+        string ghostName = _armedPrefab != null ? $"Ghost_{_armedPrefab.name}" : $"Ghost_{GetNodeNameByIndex(_armedIndex)}";
+        if (_armedPrefab != null)
+        {
+            _ghostPreview = Instantiate(_armedPrefab);
+        }
+        else
+        {
+            _ghostPreview = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        }
+        _ghostPreview.name = ghostName;
 
         // Disable all behaviors so it's purely visual
         foreach (var comp in _ghostPreview.GetComponentsInChildren<MonoBehaviour>())

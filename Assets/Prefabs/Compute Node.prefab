@@ -13,6 +13,7 @@ GameObject:
   - component: {fileID: 8467247425876857967}
   - component: {fileID: 3584925723048361161}
   - component: {fileID: 8406493444403210153}
+  - component: {fileID: 617437296868750087}
   m_Layer: 0
   m_Name: Compute Node
   m_TagString: Untagged
@@ -126,6 +127,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ComputeNode
   NodeName: Base Node
+  NodeColor: {r: 1, g: 1, b: 1, a: 1}
   MaxQueueCapacity: 10
   ProcessingRatePerSecond: 2
   OutputNodes: []
+  PurchaseCost: 200
+  BaseUpkeepPerMinute: 15
+  Tier: 1
+--- !u!114 &617437296868750087
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7191772154342886813}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 07b19fb2756c48d690a9125b903f2dde, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AutoScaler
+  AutoScalingEnabled: 1
+  MinReplicas: 1
+  MaxReplicas: 4
+  ScaleUpThreshold: 0.8
+  ScaleDownThreshold: 0.2
+  ScaleUpDelay: 4
+  ScaleDownDelay: 8
+  ReplicaCost: 150
+  ReplicaUpkeepPerMinute: 12
+  IsReplica: 0

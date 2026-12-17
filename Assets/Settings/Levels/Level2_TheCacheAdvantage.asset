@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level2_TheCacheAdvantage
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 2
+  LevelTitle: The Cache Advantage
+  Description: Database read volume is spiking! Databases have high upkeep and limited processing rates. Deploy an in-memory Redis Cache node to intercept and resolve READ queries before they overwhelm your primary Database.
+  ArchitecturalTip: Wire the Cache downstream of Compute and upstream of Database. Cache hits terminate instantly with zero database load!
+  StartingBudget: 1200
+  UpkeepMultiplier: 1
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 6
+  - 7
+  RequestsPerSecond: 2.0
+  MaliciousChance: 0.0
+  StaticChance: 0.0
+  ReadChance: 0.8
+  WriteChance: 0.2
+  UploadChance: 0.0
+  SearchChance: 0.0
+  TargetSuccessfulRequests: 50
+  TargetBlockedAttacks: 0
+  TargetGoodputPercentage: 85.0
+  TargetBudget: 0
+  MaxAllowedBreaches: 1
+  TimeLimitSeconds: 0.0

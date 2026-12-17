@@ -79,6 +79,12 @@ public class NetworkTelemetry : MonoBehaviour
 
         ApplyReputationDelta(ReputationRegenPerSecond * Time.deltaTime);
 
+        // Sandbox mode suppresses defeat conditions
+        if (CampaignManager.Instance != null && CampaignManager.Instance.CurrentMode == GameMode.Sandbox)
+        {
+            return;
+        }
+
         // Check Defeat Conditions
         if (Budget <= BankruptcyThreshold)
         {
@@ -105,7 +111,7 @@ public class NetworkTelemetry : MonoBehaviour
     {
         if (IsGameOver) return;
         IsGameOver = true;
-        Debug.LogError($"[GAME OVER] {reason}");
+        Debug.LogWarning($"[GAME OVER] {reason}");
         Time.timeScale = 0f; // Freeze simulation loop
         HUDManager.Instance?.ShowGameOverModal(reason, SessionTime, TotalRequestsSuccessful, GoodputPercentage, PeakRPS, TotalRevenueEarned);
     }
@@ -122,6 +128,7 @@ public class NetworkTelemetry : MonoBehaviour
         float reward = RequestTypeInfo.GetReward(type);
         Budget += reward;
         TotalRevenueEarned += reward;
+        CampaignManager.Instance?.RegisterSuccess();
     }
 
     public void RegisterDrop()
@@ -135,16 +142,18 @@ public class NetworkTelemetry : MonoBehaviour
         TotalBreaches++;
         Budget -= BreachPenalty;
         ApplyReputationDelta(-ReputationBreachPenalty);
+        CampaignManager.Instance?.RegisterBreach();
     }
 
     public void RegisterBlocked()
     {
         TotalBlocked++;
+        CampaignManager.Instance?.RegisterBlock();
         // Intentionally no Budget/Reputation/Goodput impact — this is the
         // system working correctly, not a success or a failure event.
     }
 
-    private void ApplyReputationDelta(float delta)
+    public void ApplyReputationDelta(float delta)
     {
         Reputation = Mathf.Clamp(Reputation + delta, 0f, 100f);
     }

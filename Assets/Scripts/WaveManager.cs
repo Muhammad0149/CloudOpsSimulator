@@ -20,6 +20,12 @@ public class WaveManager : MonoBehaviour
     public int CurrentWave = 0;
     public float WaveTimer = 0f;
 
+    /// <summary>True during initial grace countdown before wave 1.</summary>
+    public bool IsGracePeriod => !_graceComplete;
+
+    /// <summary>Remaining grace period time in seconds.</summary>
+    public float GraceTimeRemaining => Mathf.Max(0f, GracePeriodSeconds - _graceTimer);
+
     /// <summary>0-1 progress through the current wave.</summary>
     public float WaveProgress => WaveDurationSeconds > 0 ? Mathf.Clamp01(WaveTimer / WaveDurationSeconds) : 0f;
 

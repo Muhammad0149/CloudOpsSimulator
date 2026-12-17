@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level3_PerimeterDefense
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 3
+  LevelTitle: Under Attack — Perimeter Defense
+  Description: A hostile botnet is targeting your ingress! Malicious payloads threaten to breach your compute servers. Deploy Firewalls and an Identity Provider at your network edge to filter out cyber attacks.
+  ArchitecturalTip: Position Firewalls directly in front of Load Balancers and servers to neutralize threats before they consume buffer slots!
+  StartingBudget: 1500
+  UpkeepMultiplier: 1
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 6
+  - 7
+  - 11
+  RequestsPerSecond: 2.5
+  MaliciousChance: 0.35
+  StaticChance: 0.0
+  ReadChance: 0.45
+  WriteChance: 0.2
+  UploadChance: 0.0
+  SearchChance: 0.0
+  TargetSuccessfulRequests: 40
+  TargetBlockedAttacks: 15
+  TargetGoodputPercentage: 80.0
+  TargetBudget: 0
+  MaxAllowedBreaches: 2
+  TimeLimitSeconds: 0.0
