@@ -3,9 +3,9 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Tracks player actions and supports Ctrl+Z undo.
-/// Handles undoing node placement (full refund), wiring, and upgrades.
-/// Attach to a persistent GameObject in the scene.
+/// Tracks recent player actions and supports Ctrl+Z undo for placement,
+/// wiring and upgrades. Undoing a purchase gives a full refund only within a
+/// short window, so undo can't be used as a free "sell at 100%" button.
 /// </summary>
 public class UndoManager : MonoBehaviour
 {
@@ -13,9 +13,13 @@ public class UndoManager : MonoBehaviour
 
     public enum ActionType { Place, Wire, Upgrade }
 
+    [Tooltip("Seconds after buying/upgrading during which Ctrl+Z gives a full refund.")]
+    public float RefundWindowSeconds = 10f;
+
     public class UndoAction
     {
         public ActionType Type;
+        public float Timestamp;
         // Placement
         public GameObject PlacedObject;
         public float PlacementCost;
@@ -30,39 +34,35 @@ public class UndoManager : MonoBehaviour
         public float PreviousProcessingRate;
     }
 
-    private readonly Stack<UndoAction> _stack = new Stack<UndoAction>();
+    private readonly List<UndoAction> _history = new List<UndoAction>();
     private const int MaxHistory = 50;
+
+    public bool HasHistory => _history.Count > 0;
 
     private void Awake() => Instance = this;
 
     // ─── Record Methods ──────────────────────────────
 
+    private void Push(UndoAction action)
+    {
+        action.Timestamp = Time.unscaledTime;
+        _history.Add(action);
+        if (_history.Count > MaxHistory) _history.RemoveAt(0);
+    }
+
     public void RecordPlacement(GameObject placed, float cost)
     {
-        TrimStack();
-        _stack.Push(new UndoAction
-        {
-            Type = ActionType.Place,
-            PlacedObject = placed,
-            PlacementCost = cost
-        });
+        Push(new UndoAction { Type = ActionType.Place, PlacedObject = placed, PlacementCost = cost });
     }
 
     public void RecordWire(BaseNode from, BaseNode to)
     {
-        TrimStack();
-        _stack.Push(new UndoAction
-        {
-            Type = ActionType.Wire,
-            WireFrom = from,
-            WireTo = to
-        });
+        Push(new UndoAction { Type = ActionType.Wire, WireFrom = from, WireTo = to });
     }
 
     public void RecordUpgrade(BaseNode node, float cost, int prevTier, int prevQueue, float prevRate)
     {
-        TrimStack();
-        _stack.Push(new UndoAction
+        Push(new UndoAction
         {
             Type = ActionType.Upgrade,
             UpgradedNode = node,
@@ -77,98 +77,79 @@ public class UndoManager : MonoBehaviour
 
     public bool Undo()
     {
-        if (_stack.Count == 0)
+        // Skip entries whose objects no longer exist (sold, auto-scaled away, ...)
+        while (_history.Count > 0)
         {
-            HUDManager.Instance?.ShowAlert("Nothing to undo");
-            return false;
+            UndoAction action = _history[_history.Count - 1];
+            _history.RemoveAt(_history.Count - 1);
+
+            bool stillValid = action.Type switch
+            {
+                ActionType.Place => action.PlacedObject != null,
+                ActionType.Wire => action.WireFrom != null && action.WireTo != null && action.WireFrom.OutputNodes.Contains(action.WireTo),
+                ActionType.Upgrade => action.UpgradedNode != null && action.UpgradedNode.Tier == action.PreviousTier + 1,
+                _ => false
+            };
+            if (!stillValid) continue;
+
+            bool expired = Time.unscaledTime - action.Timestamp > RefundWindowSeconds;
+            if (expired && action.Type != ActionType.Wire)
+            {
+                HUDManager.Instance?.ShowAlert($"Too late to undo (>{RefundWindowSeconds:F0}s). Use Decommission instead.", AlertType.Warning);
+                _history.Clear();
+                return false;
+            }
+
+            switch (action.Type)
+            {
+                case ActionType.Place: UndoPlacement(action); break;
+                case ActionType.Wire: UndoWire(action); break;
+                case ActionType.Upgrade: UndoUpgrade(action); break;
+            }
+            return true;
         }
 
-        UndoAction action = _stack.Pop();
-
-        switch (action.Type)
-        {
-            case ActionType.Place:
-                UndoPlacement(action);
-                break;
-            case ActionType.Wire:
-                UndoWire(action);
-                break;
-            case ActionType.Upgrade:
-                UndoUpgrade(action);
-                break;
-        }
-
-        return true;
+        HUDManager.Instance?.ShowAlert("Nothing to undo", AlertType.Info);
+        return false;
     }
 
     private void UndoPlacement(UndoAction action)
     {
-        if (action.PlacedObject == null) return;
-
         BaseNode node = action.PlacedObject.GetComponent<BaseNode>();
+        string name = node != null ? node.NodeName : "Node";
+
         if (node != null)
         {
-            // Clean up any connections referencing this node
-            BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
-            foreach (var n in allNodes)
-            {
-                if (n != null && n != node && n.OutputNodes.Contains(node))
-                    n.OutputNodes.Remove(node);
-            }
-
-            // Destroy attached cables
-            CableLink[] allCables = FindObjectsByType<CableLink>(FindObjectsSortMode.None);
-            foreach (var cable in allCables)
-            {
-                if (cable != null && (cable.FromNode == node || cable.ToNode == node))
-                    Destroy(cable.gameObject);
-            }
+            NodePlacementManager.Instance?.NotifyNodeRemoved(node);
+            BaseNode.RemoveFromTopology(node);
         }
 
         Destroy(action.PlacedObject);
+        NetworkTelemetry.Instance?.Refund(action.PlacementCost);
 
-        // Full refund (not the 60% sell value)
-        NetworkTelemetry.Instance?.AddRevenue(action.PlacementCost);
-
-        string name = node != null ? node.NodeName : "Node";
-        HUDManager.Instance?.ShowAlert($"Undo: {name} removed (+${action.PlacementCost:N0})");
+        HUDManager.Instance?.ShowAlert($"Undo: {name} removed (+${action.PlacementCost:N0})", AlertType.Info);
         Debug.Log($"[UNDO] Removed {name}, refunded ${action.PlacementCost:N0}");
     }
 
     private void UndoWire(UndoAction action)
     {
-        if (action.WireFrom == null || action.WireTo == null) return;
-
-        action.WireFrom.OutputNodes.Remove(action.WireTo);
-
-        // Find and destroy the cable visual
-        CableLink[] allCables = FindObjectsByType<CableLink>(FindObjectsSortMode.None);
-        foreach (var cable in allCables)
-        {
-            if (cable != null && cable.FromNode == action.WireFrom && cable.ToNode == action.WireTo)
-            {
-                Destroy(cable.gameObject);
-                break;
-            }
-        }
-
-        HUDManager.Instance?.ShowAlert("Undo: Wire disconnected");
-        Debug.Log($"[UNDO] Disconnected {action.WireFrom.NodeName} -> {action.WireTo.NodeName}");
+        action.WireFrom.DisconnectFrom(action.WireTo);
+        HUDManager.Instance?.ShowAlert($"Undo: {action.WireFrom.NodeName} → {action.WireTo.NodeName} disconnected", AlertType.Info);
+        HUDManager.Instance?.UpdateNodeInspector();
     }
 
     private void UndoUpgrade(UndoAction action)
     {
-        if (action.UpgradedNode == null) return;
+        BaseNode node = action.UpgradedNode;
+        node.Tier = action.PreviousTier;
+        node.MaxQueueCapacity = action.PreviousQueueCapacity;
+        node.ProcessingRatePerSecond = action.PreviousProcessingRate;
+        node.RefreshLabel();
 
-        action.UpgradedNode.Tier = action.PreviousTier;
-        action.UpgradedNode.MaxQueueCapacity = action.PreviousQueueCapacity;
-        action.UpgradedNode.ProcessingRatePerSecond = action.PreviousProcessingRate;
+        NetworkTelemetry.Instance?.Refund(action.UpgradeCost);
 
-        NetworkTelemetry.Instance?.AddRevenue(action.UpgradeCost);
-
-        HUDManager.Instance?.ShowAlert($"Undo: Upgrade reverted (+${action.UpgradeCost:N0})");
+        HUDManager.Instance?.ShowAlert($"Undo: {node.NodeName} back to T{action.PreviousTier} (+${action.UpgradeCost:N0})", AlertType.Info);
         HUDManager.Instance?.UpdateNodeInspector();
-        Debug.Log($"[UNDO] Reverted {action.UpgradedNode.NodeName} to T{action.PreviousTier}");
     }
 
     // ─── Input Handling ──────────────────────────────
@@ -177,18 +158,12 @@ public class UndoManager : MonoBehaviour
     {
         Keyboard kb = Keyboard.current;
         if (kb == null) return;
+        if (HUDManager.Instance != null && HUDManager.Instance.IsInputBlocked) return;
 
         bool ctrl = kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed;
         if (ctrl && kb.zKey.wasPressedThisFrame)
         {
             Undo();
         }
-    }
-
-    private void TrimStack()
-    {
-        // Stack doesn't support easy trimming, but MaxHistory is generous enough
-        // that in practice this rarely matters. A more sophisticated approach
-        // would use a bounded collection.
     }
 }

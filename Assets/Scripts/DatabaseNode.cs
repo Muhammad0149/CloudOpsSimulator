@@ -1,5 +1,8 @@
 using UnityEngine;
 
+/// <summary>
+/// Primary SQL/NoSQL database. Terminates Read, Write and Search queries.
+/// </summary>
 public class DatabaseNode : BaseNode
 {
     protected override string DefaultNodeName => "Database";
@@ -8,24 +11,26 @@ public class DatabaseNode : BaseNode
     protected override float DefaultPurchaseCost => 350f;
     protected override float DefaultBaseUpkeep => 30f;
 
+    public override NodeCategory Category => NodeCategory.Data;
+    public override string Description => "Primary data store. Completes READ, WRITE and SEARCH queries.";
+    public override bool IsTerminal => true;
+
+    public override bool Serves(RequestType type) =>
+        type == RequestType.Read || type == RequestType.Write || type == RequestType.Search;
+
+    public override bool Accepts(RequestType type) => Serves(type) || type == RequestType.Malicious;
+
+    protected override void Awake()
+    {
+        base.Awake();
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 15;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 4f;
+    }
+
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        // Database nodes process Read, Write, and Search requests
-        if (req.Type == RequestType.Read || req.Type == RequestType.Write || req.Type == RequestType.Search)
-        {
-            Debug.Log($"[SUCCESS] Request {req.Id} ({req.Type}) processed by {NodeName}.");
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-        }
-        else if (req.Type == RequestType.Malicious)
-        {
-            Debug.LogWarning($"[BREACH] Malicious request {req.Id} breached {NodeName}!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-        }
-        else
-        {
-            // E.g., Static or Upload shouldn't go to DB
-            Debug.LogWarning($"[DROP] {NodeName} cannot process {req.Type} traffic.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-        }
+        if (Serves(req.Type)) CompleteRequest(req);
+        else if (req.Type == RequestType.Malicious) BreachRequest(req);
+        else DropRequest(req, $"{NodeName} cannot process {req.Type} traffic");
     }
 }

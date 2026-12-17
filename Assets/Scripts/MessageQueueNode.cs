@@ -1,10 +1,9 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Message Queue node (SQS / RabbitMQ).
-/// Provides a massive FIFO buffer (capacity 100) that absorbs traffic spikes
-/// and feeds downstream worker nodes asynchronously at a controlled dispatch rate.
+/// Message Queue (SQS / RabbitMQ).
+/// Deep FIFO buffer that absorbs bursts and feeds downstream workers at their own pace.
+/// Queued work is asynchronous, so it receives a longer deadline.
 /// </summary>
 public class MessageQueueNode : BaseNode
 {
@@ -14,47 +13,55 @@ public class MessageQueueNode : BaseNode
     protected override float DefaultPurchaseCost => 200f;
     protected override float DefaultBaseUpkeep => 15f;
 
+    public override NodeCategory Category => NodeCategory.Messaging;
+    public override string Description => "100-slot async buffer: absorbs traffic spikes (+15s deadline) and feeds workers when they have room.";
+
     [Header("Queue Settings")]
-    public float DispatchRatePerSecond = 4f;
+    public float DispatchRatePerSecond = 8f;
+    [Tooltip("Extra seconds of deadline granted to requests that enter the queue (async processing).")]
+    public float DeadlineExtension = 15f;
 
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 100; // Deep buffer to withstand bursts
-        ProcessingRatePerSecond = DispatchRatePerSecond;
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 100;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = DispatchRatePerSecond;
+    }
+
+    public override bool ReceiveRequest(NetworkRequest req)
+    {
+        if (!base.ReceiveRequest(req)) return false;
+        if (!req.HasQueueExtension)
+        {
+            req.DeadLine += DeadlineExtension;
+            req.HasQueueExtension = true;
+        }
+        return true;
     }
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        if (OutputNodes.Count == 0)
+        if (ValidOutputCount == 0)
         {
-            Debug.LogWarning($"[DROP] Message Queue {NodeName} has no downstream consumers! Request {req.Id} dropped.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
+            DropRequest(req, $"{NodeName} has no consumers");
             return;
         }
 
-        // Forward to the first available downstream node that has buffer space
-        foreach (var node in OutputNodes)
+        if (TryDeliver(req, out _, out bool anyCompatible))
         {
-            if (node != null && node.ReceiveRequest(req))
-            {
-                TrafficVisualizer.Instance?.SpawnPayloadVisual(transform.position, node.transform.position, req.Type);
-                return;
-            }
+            return;
         }
 
-        // If all workers are full, re-enqueue into this queue instead of dropping immediately
-        if (IncomingQueue.Count < MaxQueueCapacity)
+        if (!anyCompatible)
         {
-            IncomingQueue.Enqueue(req);
-            Debug.Log($"[QUEUE BUFFER] Downstream workers busy; request {req.Id} re-buffered in {NodeName}.");
+            if (TryDeadLetter(req)) return;
+            DropRequest(req, $"no consumer of {NodeName} can handle {req.Type}");
+            return;
         }
-        else
-        {
-            Debug.LogWarning($"[DROP] Message Queue {NodeName} overflowed; request {req.Id} dropped.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
-        }
+
+        // Consumers are busy: keep the message buffered (it will expire if it waits too long).
+        IncomingQueue.Enqueue(req);
+        // Back off briefly so a saturated consumer isn't hammered every frame.
+        ProcessingTimer = -0.15f;
     }
 }

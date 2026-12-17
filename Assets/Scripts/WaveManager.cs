@@ -1,10 +1,10 @@
 using UnityEngine;
 
 /// <summary>
-/// Manages escalating wave-based traffic difficulty.
-/// Each wave increases traffic RPS and malicious-traffic probability.
-/// Provides wave state for the HUD to display.
-/// Attach to a persistent GameObject in the scene.
+/// Controls the session timeline:
+///  1. A preparation phase (no traffic) so the player can build a starter topology.
+///  2. Traffic flows. In Survival/Sandbox, escalating waves raise RPS and attack frequency.
+///     In Campaign mode traffic stays at the level's fixed profile.
 /// </summary>
 public class WaveManager : MonoBehaviour
 {
@@ -12,16 +12,26 @@ public class WaveManager : MonoBehaviour
 
     [Header("Wave Configuration")]
     public float WaveDurationSeconds = 45f;
-    public float RpsMultiplierPerWave = 0.25f;    // +25% RPS each wave
-    public float MaliciousChanceIncrease = 0.02f;  // +2% malicious per wave
-    public float GracePeriodSeconds = 15f;         // Seconds before first wave
+    public float BaseRequestsPerSecond = 2f;       // RPS of each generator in wave 1
+    public float RpsMultiplierPerWave = 0.25f;     // +25% RPS each wave
+    public float BaseMaliciousWeight = 0.18f;
+    public float MaliciousChanceIncrease = 0.02f;  // +2% malicious weight per wave
+    public float MaxMaliciousWeight = 0.45f;
+    public float GracePeriodSeconds = 15f;         // Preparation time before traffic starts
 
     [Header("Live State (Read-Only)")]
     public int CurrentWave = 0;
     public float WaveTimer = 0f;
 
-    /// <summary>True during initial grace countdown before wave 1.</summary>
+    /// <summary>True during the preparation countdown before traffic starts.</summary>
     public bool IsGracePeriod => !_graceComplete;
+
+    /// <summary>Traffic generators only emit once preparation is over.</summary>
+    public bool TrafficEnabled => _graceComplete;
+
+    /// <summary>Waves escalate in Survival and Sandbox, but not in Campaign scenarios.</summary>
+    public bool EscalationEnabled =>
+        CampaignManager.Instance == null || CampaignManager.Instance.CurrentMode != GameMode.Campaign;
 
     /// <summary>Remaining grace period time in seconds.</summary>
     public float GraceTimeRemaining => Mathf.Max(0f, GracePeriodSeconds - _graceTimer);
@@ -29,10 +39,12 @@ public class WaveManager : MonoBehaviour
     /// <summary>0-1 progress through the current wave.</summary>
     public float WaveProgress => WaveDurationSeconds > 0 ? Mathf.Clamp01(WaveTimer / WaveDurationSeconds) : 0f;
 
-    /// <summary>Traffic multiplier for this wave (1.0 = base).</summary>
-    public float DifficultyMultiplier => 1f + (CurrentWave * RpsMultiplierPerWave);
+    /// <summary>Traffic multiplier for this wave (1.0 = wave 1).</summary>
+    public float DifficultyMultiplier => 1f + (Mathf.Max(0, CurrentWave - 1) * RpsMultiplierPerWave);
 
-    private bool _waveActive = false;
+    public float CurrentMaliciousWeight =>
+        Mathf.Min(MaxMaliciousWeight, BaseMaliciousWeight + Mathf.Max(0, CurrentWave - 1) * MaliciousChanceIncrease);
+
     private float _graceTimer = 0f;
     private bool _graceComplete = false;
 
@@ -45,19 +57,17 @@ public class WaveManager : MonoBehaviour
     {
         if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver) return;
 
-        // Grace period before waves start
         if (!_graceComplete)
         {
             _graceTimer += Time.deltaTime;
             if (_graceTimer >= GracePeriodSeconds)
             {
-                _graceComplete = true;
-                StartNextWave();
+                BeginTraffic();
             }
             return;
         }
 
-        if (!_waveActive) return;
+        if (!EscalationEnabled) return;
 
         WaveTimer += Time.deltaTime;
         if (WaveTimer >= WaveDurationSeconds)
@@ -66,31 +76,64 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    /// <summary>Ends the preparation phase immediately (the "Start Traffic" button).</summary>
+    public void StartTrafficNow()
+    {
+        if (_graceComplete) return;
+        _graceTimer = GracePeriodSeconds;
+        BeginTraffic();
+    }
+
+    private void BeginTraffic()
+    {
+        if (_graceComplete) return;
+        _graceComplete = true;
+
+        if (EscalationEnabled)
+        {
+            StartNextWave();
+        }
+        else
+        {
+            ApplyWaveScaling();
+            HUDManager.Instance?.ShowAlert("Traffic is live! Keep goodput above the SLA target.", AlertType.Info);
+        }
+    }
+
     private void StartNextWave()
     {
         CurrentWave++;
         WaveTimer = 0f;
-        _waveActive = true;
 
-        // Wave announcement
-        HUDManager.Instance?.ShowAlert($"WAVE {CurrentWave} INCOMING — Traffic x{DifficultyMultiplier:F1}");
-        Debug.Log($"[WAVE] Wave {CurrentWave} started! Difficulty x{DifficultyMultiplier:F1}");
+        string msg = CurrentWave == 1
+            ? "WAVE 1 — Traffic is live!"
+            : $"WAVE {CurrentWave} INCOMING — Traffic x{DifficultyMultiplier:F2}, attacks {CurrentMaliciousWeight * 100f:F0}%";
+        HUDManager.Instance?.ShowAlert(msg, CurrentWave == 1 ? AlertType.Info : AlertType.Warning);
+        Debug.Log($"[WAVE] Wave {CurrentWave} started. Difficulty x{DifficultyMultiplier:F2}");
 
-        // Scale all existing traffic generators
         ApplyWaveScaling();
     }
 
     /// <summary>
-    /// Applies current wave scaling to all TrafficGeneratorNodes in the scene.
-    /// Called each wave start and can be called manually for newly placed generators.
+    /// Applies the current traffic profile to every generator in the scene.
+    /// Called at each wave start and whenever a generator is placed.
     /// </summary>
     public void ApplyWaveScaling()
     {
-        TrafficGeneratorNode[] generators = FindObjectsByType<TrafficGeneratorNode>(FindObjectsSortMode.None);
-        foreach (var gen in generators)
+        foreach (var node in BaseNode.AllNodes)
         {
-            gen.RequestsPerSecond = 1f * DifficultyMultiplier;
-            gen.MaliciousChance = Mathf.Min(0.50f, 0.20f + (CurrentWave * MaliciousChanceIncrease));
+            if (node is TrafficGeneratorNode gen) ApplyTo(gen);
         }
+    }
+
+    public void ApplyTo(TrafficGeneratorNode gen)
+    {
+        if (gen == null) return;
+
+        // Campaign levels define a fixed traffic profile.
+        if (CampaignManager.Instance != null && CampaignManager.Instance.ApplyLevelProfile(gen)) return;
+
+        gen.RequestsPerSecond = BaseRequestsPerSecond * DifficultyMultiplier;
+        gen.MaliciousChance = CurrentMaliciousWeight;
     }
 }

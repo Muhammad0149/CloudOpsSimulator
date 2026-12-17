@@ -1,77 +1,57 @@
 using UnityEngine;
 
 /// <summary>
-/// API Gateway node.
-/// Central ingress reverse proxy with configurable RPS rate limiting.
-/// When ingress exceeds the rate limit, it issues HTTP 429 Too Many Requests
-/// backpressure, shedding excessive traffic safely without triggering harsh reputation penalties.
+/// API Gateway: ingress reverse proxy with a token-bucket rate limiter.
+/// Excess traffic receives HTTP 429 (Too Many Requests) instead of overloading
+/// the backend; throttling costs far less reputation than a dropped request.
 /// </summary>
 public class ApiGatewayNode : BaseNode
 {
     protected override string DefaultNodeName => "API Gateway";
-    protected override Color DefaultNodeColor => new Color(0.66f, 0.33f, 0.97f); // Purple / Violet
+    protected override Color DefaultNodeColor => new Color(0.66f, 0.33f, 0.97f); // Violet
 
     protected override float DefaultPurchaseCost => 200f;
     protected override float DefaultBaseUpkeep => 15f;
 
-    [Header("Rate Limiting Settings")]
-    public float MaxAllowedRps = 15f; // Allowed requests per second before throttling
+    public override NodeCategory Category => NodeCategory.Routing;
+    public override string Description => "Rate-limits ingress (token bucket). Excess gets HTTP 429, which hurts reputation far less than a drop.";
 
-    private int _requestsInWindow = 0;
-    private float _windowTimer = 0f;
+    [Header("Rate Limiting Settings")]
+    [Tooltip("Sustained requests per second allowed through.")]
+    public float MaxAllowedRps = 12f;
+    [Tooltip("Burst capacity of the token bucket.")]
+    public float BurstCapacity = 12f;
+
+    private float _tokens;
 
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 40;
-        ProcessingRatePerSecond = 15f;
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 40;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 15f;
+        _tokens = BurstCapacity;
     }
 
     protected override void Update()
     {
         base.Update();
-
-        _windowTimer += Time.deltaTime;
-        if (_windowTimer >= 1.0f)
-        {
-            _windowTimer = 0f;
-            _requestsInWindow = 0; // Reset rate-limiting bucket
-        }
+        float rate = MaxAllowedRps * (1f + 0.4f * (Tier - 1));
+        _tokens = Mathf.Min(BurstCapacity * Tier, _tokens + rate * Time.deltaTime);
     }
 
     public override bool ReceiveRequest(NetworkRequest req)
     {
-        _requestsInWindow++;
-
-        // Check rate limit threshold
-        if (_requestsInWindow > MaxAllowedRps)
+        if (_tokens < 1f || IncomingQueue.Count >= MaxQueueCapacity)
         {
-            Debug.LogWarning($"[HTTP 429] Rate limit exceeded at {NodeName} ({_requestsInWindow}/{MaxAllowedRps} RPS). Request {req.Id} throttled.");
-            VFXManager.Instance?.SpawnFloatingText(transform.position, "HTTP 429", new Color(0.96f, 0.62f, 0.04f));
-            // Backpressure absorbs the surge: slight warning without catastrophic reputation loss
-            return true;
+            if (req.Type != RequestType.Malicious && !req.IsFanOutCopy)
+            {
+                NetworkTelemetry.Instance?.RegisterThrottled();
+                VFXManager.Instance?.SpawnFloatingText(transform.position, "429", new Color(0.96f, 0.62f, 0.04f), true);
+            }
+            return true; // Answered with 429: handled gracefully, not dropped
         }
 
+        _tokens -= 1f;
         return base.ReceiveRequest(req);
-    }
-
-    protected override void OnRequestProcessed(NetworkRequest req)
-    {
-        if (OutputNodes.Count > 0)
-        {
-            ForwardRequest(req);
-        }
-        else if (req.Type == RequestType.Malicious)
-        {
-            Debug.LogWarning($"[BREACH] Malicious request {req.Id} passed through API Gateway!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-            VFXManager.Instance?.SpawnBreachEffect(transform.position);
-        }
-        else
-        {
-            Debug.Log($"[SUCCESS] Request {req.Id} serviced by {NodeName}.");
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
-        }
     }
 }

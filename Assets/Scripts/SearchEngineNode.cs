@@ -2,8 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// Search Engine node (ElasticSearch / Solr).
-/// High-throughput specialized database indexing and handling Search traffic
-/// significantly faster and with higher capacity than a generic database.
+/// Specialised index resolving Search traffic much faster than a generic database.
 /// </summary>
 public class SearchEngineNode : BaseNode
 {
@@ -13,42 +12,28 @@ public class SearchEngineNode : BaseNode
     protected override float DefaultPurchaseCost => 300f;
     protected override float DefaultBaseUpkeep => 25f;
 
+    public override NodeCategory Category => NodeCategory.Data;
+    public override string Description => "Inverted index (ElasticSearch): completes SEARCH queries far faster than a database.";
+
+    public override bool Serves(RequestType type) => type == RequestType.Search;
+    public override bool Accepts(RequestType type) =>
+        type == RequestType.Search || type == RequestType.Malicious || ValidOutputCount > 0;
+
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 25;
-        ProcessingRatePerSecond = 6f; // Rapid inverted-index query resolution
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 25;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 8f;
     }
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
         if (req.Type == RequestType.Search)
         {
-            Debug.Log($"[SUCCESS] Search query {req.Id} resolved by {NodeName}.");
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-            float reward = RequestTypeInfo.GetReward(req.Type);
-            VFXManager.Instance?.SpawnFloatingText(transform.position, $"+${reward:F2} SRC", new Color(0.08f, 0.72f, 0.65f));
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
+            CompleteRequest(req, 1f, "SEARCH");
             return;
         }
 
-        if (req.Type == RequestType.Malicious)
-        {
-            Debug.LogWarning($"[BREACH] Malicious request {req.Id} breached {NodeName}!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-            VFXManager.Instance?.SpawnBreachEffect(transform.position);
-            return;
-        }
-
-        if (OutputNodes.Count > 0)
-        {
-            ForwardRequest(req);
-        }
-        else
-        {
-            Debug.LogWarning($"[DROP] Search Engine {NodeName} cannot handle {req.Type} traffic without downstream targets.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
-        }
+        base.OnRequestProcessed(req);
     }
 }

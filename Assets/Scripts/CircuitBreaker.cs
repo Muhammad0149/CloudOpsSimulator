@@ -47,6 +47,9 @@ public class CircuitBreaker : MonoBehaviour
     private MaterialPropertyBlock _ledPropBlock;
     private BaseNode _attachedNode;
 
+    /// <summary>The LED sphere this breaker created (used when cloning nodes).</summary>
+    public GameObject StatusLed => _ledObj;
+
     private void Awake()
     {
         _attachedNode = GetComponent<BaseNode>();
@@ -124,31 +127,30 @@ public class CircuitBreaker : MonoBehaviour
     public void HandleBlockedRequest(NetworkRequest req, BaseNode contextNode)
     {
         // 1. Try Fallback node if assigned
-        if (FallbackNode != null && FallbackNode.ReceiveRequest(req))
+        if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.ReceiveRequest(req))
         {
-            VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f));
-            TrafficVisualizer.Instance?.SpawnPayloadVisual(transform.position, FallbackNode.transform.position, req.Type);
+            VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f), true);
+            TrafficVisualizer.Instance?.SpawnPayloadVisual(contextNode, FallbackNode, req.Type);
             return;
         }
 
-        // 2. Try looking for any DeadLetterQueue in contextNode's OutputNodes
-        if (contextNode != null)
+        // 2. Divert to a Dead-Letter Queue wired to this node
+        if (contextNode != null && contextNode.TryDeadLetter(req))
         {
-            foreach (var outNode in contextNode.OutputNodes)
-            {
-                if (outNode is DeadLetterQueueNode dlq && dlq.ReceiveRequest(req))
-                {
-                    VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: DLQ", new Color(0.96f, 0.60f, 0.15f));
-                    TrafficVisualizer.Instance?.SpawnPayloadVisual(transform.position, dlq.transform.position, req.Type);
-                    return;
-                }
-            }
+            VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: DLQ", new Color(0.96f, 0.60f, 0.15f), true);
+            return;
         }
 
         // 3. Fast fail / Shed
-        Debug.LogWarning($"[CIRCUIT BREAKER] {contextNode?.NodeName ?? name} shed request {req.Id} (Circuit OPEN).");
-        NetworkTelemetry.Instance?.RegisterDrop();
-        VFXManager.Instance?.SpawnFloatingText(transform.position, "CB SHED", new Color(0.94f, 0.27f, 0.27f));
+        if (contextNode != null)
+        {
+            contextNode.DropRequest(req, $"circuit breaker OPEN on {contextNode.NodeName} (load shed)");
+        }
+        else
+        {
+            NetworkTelemetry.Instance?.RegisterDrop(req.Type, "circuit breaker open");
+        }
+        VFXManager.Instance?.SpawnFloatingText(transform.position, "CB SHED", new Color(0.94f, 0.27f, 0.27f), true);
     }
 
     private void TransitionTo(BreakerState newState)
@@ -163,14 +165,13 @@ public class CircuitBreaker : MonoBehaviour
                 _halfOpenSuccesses = 0;
                 Debug.LogWarning($"[CIRCUIT BREAKER] {nodeName} TRIPPED -> OPEN. Shedding traffic for {CooldownDuration:F1}s.");
                 VFXManager.Instance?.SpawnFloatingText(transform.position, "CB OPEN", new Color(0.94f, 0.27f, 0.27f));
-                HUDManager.Instance?.ShowAlert($"CIRCUIT BREAKER TRIPPED on {nodeName}! Shedding traffic for {CooldownDuration:F0}s.");
+                HUDManager.Instance?.ShowAlert($"Circuit breaker TRIPPED on {nodeName} — shedding traffic for {CooldownDuration:F0}s", AlertType.Danger);
                 break;
 
             case BreakerState.HalfOpen:
                 _halfOpenSuccesses = 0;
                 Debug.Log($"[CIRCUIT BREAKER] {nodeName} cooled down -> HALF-OPEN. Probing downstream health...");
                 VFXManager.Instance?.SpawnFloatingText(transform.position, "CB HALF-OPEN", new Color(0.96f, 0.80f, 0.08f));
-                HUDManager.Instance?.ShowAlert($"Circuit Breaker on {nodeName} is HALF-OPEN (Canary probe).");
                 break;
 
             case BreakerState.Closed:
@@ -179,7 +180,7 @@ public class CircuitBreaker : MonoBehaviour
                 CurrentFailureRate = 0f;
                 Debug.Log($"[CIRCUIT BREAKER] {nodeName} probe succeeded -> CLOSED. Normal routing restored.");
                 VFXManager.Instance?.SpawnFloatingText(transform.position, "CB CLOSED", new Color(0.06f, 0.73f, 0.51f));
-                HUDManager.Instance?.ShowAlert($"Circuit Breaker on {nodeName} RESET: Downstream recovered.");
+                HUDManager.Instance?.ShowAlert($"Circuit breaker on {nodeName} reset — downstream recovered", AlertType.Success);
                 break;
         }
 
@@ -211,6 +212,7 @@ public class CircuitBreaker : MonoBehaviour
         _ledObj.transform.localScale = Vector3.one * 0.22f;
 
         if (_ledObj.TryGetComponent<Collider>(out var col)) Destroy(col);
+        if (_ledObj.TryGetComponent<Renderer>(out var ledRend)) ledRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
         _ledRenderer = _ledObj.GetComponent<Renderer>();
         _ledPropBlock = new MaterialPropertyBlock();
@@ -225,7 +227,7 @@ public class CircuitBreaker : MonoBehaviour
         switch (State)
         {
             case BreakerState.Open:
-                float pulse = 0.5f + Mathf.PingPong(Time.time * 4f, 0.5f);
+                float pulse = 0.5f + Mathf.PingPong(Time.unscaledTime * 4f, 0.5f);
                 ledColor = new Color(0.95f * pulse, 0.1f, 0.1f, 1f);
                 break;
             case BreakerState.HalfOpen:

@@ -1,40 +1,48 @@
 using UnityEngine;
 
+/// <summary>
+/// General-purpose application server. Runs business logic and hands data
+/// operations to the data tier. Can run AI Inference and Search itself (slowly)
+/// when no specialised node is available.
+/// </summary>
 public class ComputeNode : BaseNode
 {
     protected override string DefaultNodeName => "Compute Node";
-    protected override Color DefaultNodeColor => Color.green;
+    protected override Color DefaultNodeColor => new Color(0.29f, 0.87f, 0.50f);
 
     protected override float DefaultPurchaseCost => 200f;
     protected override float DefaultBaseUpkeep => 15f;
 
+    public override NodeCategory Category => NodeCategory.Compute;
+    public override string Description => "Application server. Passes data requests to Database/Storage; can run Search and Inference itself.";
+
+    private bool CanRunLocally(RequestType type) => type == RequestType.Inference || type == RequestType.Search;
+
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        if (OutputNodes.Count > 0)
+        // Prefer a specialised downstream service when one is wired up...
+        if (ValidOutputCount > 0 && TryDeliver(req, out _, out _))
         {
-            ForwardRequest(req);
+            return;
         }
-        else if (req.Type == RequestType.Malicious)
+
+        // ...otherwise handle compute-only work locally.
+        if (CanRunLocally(req.Type))
         {
-            Debug.LogWarning($"[BREACH] Malicious request {req.Id} breached {NodeName}!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-            VFXManager.Instance?.SpawnBreachEffect(transform.position);
+            CompleteRequest(req);
+            return;
         }
-        else if (req.Type == RequestType.Inference || req.Type == RequestType.Search)
+
+        if (req.Type == RequestType.Malicious)
         {
-            // Compute nodes can natively solve Inference and Search CPU tasks
-            Debug.Log($"[SUCCESS] Request {req.Id} ({req.Type}) processed by {NodeName}.");
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-            float reward = RequestTypeInfo.GetReward(req.Type);
-            VFXManager.Instance?.SpawnFloatingText(transform.position, $"+${reward:F0}", new Color(0.06f, 0.73f, 0.31f));
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
+            BreachRequest(req);
+            return;
         }
-        else
-        {
-            // Read, Write, Static, Upload REQUIRE a backend Database or Storage!
-            Debug.LogWarning($"[DROP] {NodeName} cannot complete {req.Type} without a downstream Database or Storage!");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
-        }
+
+        if (TryDeadLetter(req)) return;
+
+        DropRequest(req, ValidOutputCount > 0
+            ? $"{NodeName}: downstream for {req.Type} is full or missing"
+            : $"{NodeName} needs a downstream Database or Storage to complete {req.Type}");
     }
 }

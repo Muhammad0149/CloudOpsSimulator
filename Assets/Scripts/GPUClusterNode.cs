@@ -2,61 +2,42 @@ using UnityEngine;
 
 /// <summary>
 /// GPU Cluster node.
-/// High-performance compute node specialized for batching and executing
-/// AI Inference requests at ultra-fast speeds. High capital and power upkeep.
+/// High-performance accelerator specialized for batching and executing
+/// AI Inference requests. Earns a bonus on every inference it completes.
 /// </summary>
 public class GPUClusterNode : BaseNode
 {
     protected override string DefaultNodeName => "GPU Cluster";
-    protected override Color DefaultNodeColor => new Color(0.93f, 0.28f, 0.60f); // Bright Fuchsia / Neon Pink
+    protected override Color DefaultNodeColor => new Color(0.93f, 0.28f, 0.60f); // Neon Pink
 
     protected override float DefaultPurchaseCost => 400f;
     protected override float DefaultBaseUpkeep => 35f;
 
+    public override NodeCategory Category => NodeCategory.Compute;
+    public override string Description => "AI accelerator: completes INFERENCE requests fast with a 1.5x revenue bonus.";
+
     [Header("GPU Specs")]
     public float InferenceRewardMultiplier = 1.5f;
+
+    public override bool Serves(RequestType type) => type == RequestType.Inference;
+    public override bool Accepts(RequestType type) =>
+        type == RequestType.Inference || type == RequestType.Malicious || ValidOutputCount > 0;
 
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 20;
-        ProcessingRatePerSecond = 8f; // Rapid tensor processing
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 20;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 8f;
     }
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
         if (req.Type == RequestType.Inference)
         {
-            // Successfully completed specialized AI inference
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-            float baseReward = RequestTypeInfo.GetReward(req.Type);
-            float totalReward = baseReward * InferenceRewardMultiplier;
-            NetworkTelemetry.Instance?.AddRevenue(totalReward - baseReward); // Add extra bonus margin
-
-            Debug.Log($"[SUCCESS] AI Inference {req.Id} processed by {NodeName} (+${totalReward:F2}).");
-            VFXManager.Instance?.SpawnFloatingText(transform.position, $"+${totalReward:F2} AI", new Color(0.93f, 0.28f, 0.60f));
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
+            CompleteRequest(req, InferenceRewardMultiplier, "AI");
             return;
         }
 
-        if (req.Type == RequestType.Malicious)
-        {
-            Debug.LogWarning($"[BREACH] Malicious payload {req.Id} hit {NodeName}!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-            VFXManager.Instance?.SpawnBreachEffect(transform.position);
-            return;
-        }
-
-        // Non-AI traffic forwarded downstream if connections exist
-        if (OutputNodes.Count > 0)
-        {
-            ForwardRequest(req);
-        }
-        else
-        {
-            Debug.LogWarning($"[DROP] GPU Cluster cannot process non-AI traffic '{req.Type}' without downstream targets.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
-        }
+        base.OnRequestProcessed(req);
     }
 }

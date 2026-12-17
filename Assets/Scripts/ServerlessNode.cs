@@ -2,21 +2,24 @@ using System.Collections;
 using UnityEngine;
 
 /// <summary>
-/// Serverless Function node (AWS Lambda / Google Cloud Functions).
-/// Has near-zero idle upkeep ($2/min), but incurs an execution fee per processed request ($0.04).
-/// Scales automatically with load, but experiences a brief cold start delay if triggered after being idle.
+/// Serverless function (Lambda). Almost no idle upkeep, but each invocation costs a fee
+/// and the first call after a quiet period pays a cold-start delay.
+/// Behaves like a compute node otherwise.
 /// </summary>
 public class ServerlessNode : BaseNode
 {
     protected override string DefaultNodeName => "Serverless Function";
-    protected override Color DefaultNodeColor => new Color(0.52f, 0.80f, 0.09f); // Lime Green
+    protected override Color DefaultNodeColor => new Color(0.64f, 0.90f, 0.21f); // Lime
 
     protected override float DefaultPurchaseCost => 100f;
-    protected override float DefaultBaseUpkeep => 2f; // Minimal idle cost
+    protected override float DefaultBaseUpkeep => 2f;
+
+    public override NodeCategory Category => NodeCategory.Compute;
+    public override string Description => "Pay-per-use compute: $2/min idle + $0.04 per call. Cold-starts after 6s idle.";
 
     [Header("Serverless Economics & Mechanics")]
     public float ExecutionCostPerRequest = 0.04f;
-    public float ColdStartIdleThreshold = 6f; // Seconds idle before cold start occurs
+    public float ColdStartIdleThreshold = 6f;
     public float ColdStartDuration = 0.4f;
 
     private float _lastProcessedTime = -100f;
@@ -25,8 +28,15 @@ public class ServerlessNode : BaseNode
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 30;
-        ProcessingRatePerSecond = 5f;
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 30;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 5f;
+    }
+
+    protected override void ProcessQueue()
+    {
+        // While the micro-VM boots, requests wait in the queue.
+        if (_isColdStarting) return;
+        base.ProcessQueue();
     }
 
     protected override void OnRequestProcessed(NetworkRequest req)
@@ -34,7 +44,7 @@ public class ServerlessNode : BaseNode
         bool isCold = (Time.time - _lastProcessedTime) > ColdStartIdleThreshold;
         _lastProcessedTime = Time.time;
 
-        if (isCold && !_isColdStarting)
+        if (isCold)
         {
             StartCoroutine(ExecuteWithColdStart(req));
         }
@@ -47,47 +57,32 @@ public class ServerlessNode : BaseNode
     private IEnumerator ExecuteWithColdStart(NetworkRequest req)
     {
         _isColdStarting = true;
-        Debug.Log($"[COLD START] {NodeName} spinning up new microVM instance...");
-        VFXManager.Instance?.SpawnFloatingText(transform.position, "COLD START", new Color(0.52f, 0.80f, 0.09f));
+        VFXManager.Instance?.SpawnFloatingText(transform.position, "COLD START", new Color(0.64f, 0.90f, 0.21f), true);
         yield return new WaitForSeconds(ColdStartDuration);
         _isColdStarting = false;
+        _lastProcessedTime = Time.time;
         FinishRequestExecution(req);
     }
 
     private void FinishRequestExecution(NetworkRequest req)
     {
-        // Pay-per-invocation fee
         NetworkTelemetry.Instance?.DeductCost(ExecutionCostPerRequest);
 
-        if (req.Type == RequestType.Malicious)
-        {
-            Debug.LogWarning($"[BREACH] Malicious payload {req.Id} executed inside {NodeName}!");
-            NetworkTelemetry.Instance?.RegisterBreach();
-            VFXManager.Instance?.SpawnBreachEffect(transform.position);
-            return;
-        }
+        if (ValidOutputCount > 0 && TryDeliver(req, out _, out _)) return;
 
         if (req.Type == RequestType.Inference || req.Type == RequestType.Search)
         {
-            // Serverless can compute Inference and Search natively
-            Debug.Log($"[SUCCESS] Serverless invocation {req.Id} completed at {NodeName}.");
-            NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-            float reward = RequestTypeInfo.GetReward(req.Type);
-            VFXManager.Instance?.SpawnFloatingText(transform.position, $"+${reward:F2}", new Color(0.52f, 0.80f, 0.09f));
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
+            CompleteRequest(req);
             return;
         }
 
-        // Database/Storage requests must be forwarded downstream
-        if (OutputNodes.Count > 0)
+        if (req.Type == RequestType.Malicious)
         {
-            ForwardRequest(req);
+            BreachRequest(req);
+            return;
         }
-        else
-        {
-            Debug.LogWarning($"[DROP] Serverless {NodeName} cannot finalize {req.Type} without downstream persistence.");
-            NetworkTelemetry.Instance?.RegisterDrop();
-            VFXManager.Instance?.SpawnDropEffect(transform.position);
-        }
+
+        if (TryDeadLetter(req)) return;
+        DropRequest(req, $"{NodeName} cannot finalize {req.Type} without downstream persistence");
     }
 }

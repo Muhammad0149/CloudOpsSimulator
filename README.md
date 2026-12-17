@@ -70,82 +70,88 @@ Structured architectural challenges that introduce cloud design patterns step-by
   - **Concept:** Edge cybersecurity, DDoS filtering, and botnet mitigation.
   - **Objective:** Serve 40 legitimate requests while blocking $\ge 15$ malicious attacks with at most 2 breaches.
   - **Unlocked Dock:** Traffic Generator, Load Balancer, Compute Node, Firewall, Database, Cache, Auth IdP.
-- **Star Rating System (★ ★ ★):** Each level awards 1 to 3 persistent stars stored in `PlayerPrefs` based on Goodput SLA compliance and zero-breach security perfection.
-- **Service Locking:** Services not permitted in a scenario are displayed with a `[🔒] LOCKED` indicator on the build dock and rejected if activated via hotkey.
-- **Mission Objective Tracker:** Live HUD widget showing remaining payload requirements, Goodput SLA target, blocked attack counts, and breach thresholds.
-- **Mission Accomplished Modal:** Clean victory screen featuring awarded stars, detailed performance breakdown, and one-click `[NEXT LEVEL]`, `[REPLAY]`, and `[MAIN MENU]` navigation.
+- **Mission Briefing:** Every level opens with a briefing card (story, objectives, starting budget, available services and an architect's tip). The simulation stays paused until you press **BEGIN MISSION**.
+- **Star Rating System (★ ★ ★):** Each level awards 1–3 stars, saved in `PlayerPrefs`. **3 stars:** goodput ≥ 95% with no breaches. **2 stars:** goodput ≥ 85% with at most 1 breach. **1 star:** objectives met.
+- **Progressive Unlocking:** Level 1 is always open; each later level unlocks once the previous level has at least one star. The level select shows locked levels, earned stars and a total-stars counter.
+- **Service Locking:** Services not permitted in a scenario show a `LOCKED` tag on the build dock and are rejected if armed by hotkey.
+- **Fixed Traffic Profile:** Each level defines its own request mix (including the new `InferenceChance` field) and it is applied to every generator you place. Survival waves never override it.
+- **Mission Objective Tracker:** Live checklist (√ met / ○ pending / × failed) for requests served, attacks blocked, goodput target, breach limit and optional budget/time limits. The level clock only runs once traffic has started.
+- **Mission Complete Screen:** Animated star reveal, rating explanation, real stats (served, goodput, time, blocked, breaches, revenue) and **NEXT LEVEL** / **REPLAY** / **MAIN MENU**. On the last level the button reads **FINISH CAMPAIGN**.
 
 ### 2. ⚡ Survival Mode (Endless Wave Escalation)
-- An escalating survival challenge where waves advance every 45 seconds, compounding traffic throughput (+25%/wave) and cyber attack frequency (+2%/wave).
+- Starts with a **15-second preparation phase**: no traffic and no upkeep bills while you build. Press **START ►** on the phase card to begin early.
+- Waves then advance every 45 seconds: generator traffic grows +25% per wave and the attack share grows from 18% (+2% per wave, capped at 45%).
 - Requires continuous topological expansion, load balancing, multi-tier caching, and real-time node tier upgrades (T1 $\rightarrow$ T3).
 
 ### 3. 🧪 Sandbox Mode (Architecture Lab)
-- Unconstrained cloud architecture sandbox with **$99,999** starting capital, relaxed penalties (no bankruptcy defeat), and instant access to all 17 infrastructure services.
+- Unconstrained architecture lab: the budget shows as **∞** (it is topped back up automatically), there is no defeat, and all 17 services are available.
 
 ---
 
 ## 🎮 Controls & How to Play
 
+### Quick Reference
+
+| Input | Action |
+| :--- | :--- |
+| `1`–`0`, `Y` `U` `I` `O` `P` `J` `K`, or click a dock slot | Arm a service for placement |
+| Left-click the grid | Place the armed service (hold **Shift** to keep it armed) |
+| Click node A, then node B | Wire A → B (A stays selected so you can wire several outputs) |
+| Drag from node A onto node B | Wire A → B (the preview line turns green/red for valid/invalid) |
+| Right-click a node | Context menu: Upgrade, Disconnect outputs, Decommission |
+| `Del` / `Backspace` | Sell the selected node |
+| `Ctrl` + `Z` | Undo the last placement, wire or upgrade (full refund only within 10 s) |
+| `W` `A` `S` `D` / arrows, `Shift` | Pan the camera (faster with Shift) — works while paused |
+| Mouse wheel, `F` | Zoom, frame all nodes |
+| `Space`, `+` / `−` | Pause / resume, change speed (0.5x – 3x) |
+| `H` or `F1` | How-to-play overlay |
+| `Esc` / right-click | Cancel placement or selection; with nothing selected, opens the pause menu |
+
 ### Node Deployment & Interactive Build Dock
-You can deploy infrastructure either by clicking the interactive buttons in the **Horizontally Scrolling Quickbar** or by using keyboard hotkeys `[1]`–`[0]` and `[Y]`–`[K]`. Use the mouse scroll wheel or click the `❮` / `❯` arrow buttons to browse the complete 17-service catalog:
+The bottom dock lists all 17 services with hotkey, live price and a coloured accent. Hovering a slot shows its description; prices turn red when you can't afford them. Scroll with the mouse wheel or the `‹` / `›` buttons. A one-line **coach hint** above the dock tells new players what to do next (place a generator → deploy services → wire them → press START).
 
 | Key / Button | Node Type | Purchase Cost | Base Upkeep | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **`[1]`** | **Traffic Generator** | **Free** ($0) | $0/min | Spawns clients generating legitimate and malicious network requests. |
-| **`[2]`** | **Load Balancer** | **$150** | $10/min | Distributes incoming network requests across downstream nodes (Round Robin). |
-| **`[3]`** | **Compute Node** | **$200** | $15/min | Processes incoming requests and generates revenue upon successful processing. |
-| **`[4]`** | **Firewall** | **$150** | $10/min | Inspects payloads and filters out malicious traffic before reaching servers. |
-| **`[5]`** | **CDN** | **$250** | $20/min | Caches STATIC requests for fast response times. Misses are forwarded downstream. |
-| **`[6]`** | **Storage** | **$300** | $20/min | Terminating node for STATIC and UPLOAD data requests. |
-| **`[7]`** | **Database** | **$350** | $30/min | Terminating node for READ, WRITE, and SEARCH queries. |
-| **`[8]`** | **Cache** | **$200** | $15/min | Caches READ queries to reduce load on databases. Misses are forwarded downstream. |
-| **`[9]`** | **Message Queue** | **$200** | $15/min | Deep 100-capacity buffer absorbing massive bursts and dispatching asynchronously to workers. |
-| **`[0]`** | **GPU Cluster** | **$400** | $35/min | Specialized high-throughput node dedicated to processing AI Inference payloads with bonus rewards. |
-| **`[Y]`** | **Search Engine** | **$300** | $25/min | Optimized persistence node resolving SEARCH traffic significantly faster than standard databases. |
-| **`[U]`** | **Identity Provider** | **$220** | $18/min | Layer-7 authentication filter intercepting unauthorized tokens and credential attacks (90% detection). |
-| **`[I]`** | **API Gateway** | **$200** | $15/min | Ingress proxy with token-bucket rate limiting that issues HTTP 429 backpressure to avoid harsh drops. |
-| **`[O]`** | **Serverless Function** | **$100** | $2/min | Near-zero idle upkeep with on-demand pay-per-request execution fee ($0.04) and cold starts. |
-| **`[P]`** | **Dead-Letter Queue** | **$180** | $12/min | Buffers failed requests and drains them to restore customer reputation for a small reprocessing fee. |
-| **`[J]`** | **Pub/Sub Topic** | **$220** | $15/min | Broadcasts every incoming request simultaneously to all connected subscribers (fan-out pattern). |
-| **`[K]`** | **Read Replica** | **$250** | $20/min | Dedicated secondary database scaling out READ traffic with high throughput and low upkeep. |
+| **`[1]`** | **Traffic Generator** | **Free** ($0) | $0/min | Internet clients emitting a weighted mix of 7 request types, including attacks. |
+| **`[2]`** | **Load Balancer** | **$150** | $10/min | Spreads traffic round-robin, sending each request type to the best downstream target. |
+| **`[3]`** | **Compute Node** | **$200** | $15/min | Application server. Passes data requests on; can run Search and Inference itself. |
+| **`[4]`** | **Firewall** | **$150** | $10/min | Blocks 85% of attacks on arrival and forwards clean traffic. |
+| **`[5]`** | **CDN** | **$250** | $20/min | Serves 95% of STATIC requests instantly ("HIT"); misses go downstream. |
+| **`[6]`** | **Storage** | **$300** | $20/min | Terminal store that completes STATIC and UPLOAD requests. |
+| **`[7]`** | **Database** | **$350** | $30/min | Terminal store that completes READ, WRITE and SEARCH queries. |
+| **`[8]`** | **Cache** | **$200** | $15/min | Answers 80% of READ queries; misses and writes pass through. |
+| **`[9]`** | **Message Queue** | **$200** | $15/min | 100-slot buffer that gives requests +15 s of deadline and feeds workers as they free up. |
+| **`[0]`** | **GPU Cluster** | **$400** | $35/min | Completes INFERENCE requests with a 1.5x revenue bonus. |
+| **`[Y]`** | **Search Engine** | **$300** | $25/min | Completes SEARCH queries far faster than a database. |
+| **`[U]`** | **Identity Provider** | **$220** | $18/min | Authentication gate that rejects 90% of attacks. |
+| **`[I]`** | **API Gateway** | **$200** | $15/min | Token-bucket rate limiter: excess traffic gets HTTP 429 (small reputation cost) instead of a drop. |
+| **`[O]`** | **Serverless Function** | **$100** | $2/min | Pay-per-call compute ($0.04 per call) with cold starts after 6 s idle. |
+| **`[P]`** | **Dead-Letter Queue** | **$180** | $12/min | Catches requests that would be dropped. Wired to a worker it retries them (up to 2 times); otherwise it parks them for a small fee and a tiny reputation recovery. |
+| **`[J]`** | **Pub/Sub Topic** | **$220** | $15/min | Fan-out: copies each message to every subscriber. Copies add load but no extra revenue. |
+| **`[K]`** | **Read Replica** | **$250** | $20/min | Completes READ queries; forwards other types to a connected primary. |
 
-- **Placement Mode:** Clicking a dock button or pressing its hotkey enters **Placement Mode** and highlights the active dock slot with its purchase price. Left-click anywhere on the grid plane to deploy. If capital is insufficient, an on-screen warning toast alerts the player. Hold **Left-Shift** to place multiple nodes in succession.
-- **Overlap Prevention:** The simulation strictly prevents nodes from being placed on top of existing nodes or overlapping within proximity boundaries (`0.85m`).
-- **Node Inspector & Lifecycle Management (T1–T3 Upgrades & Selling):**
-  - Left-clicking any deployed node opens the slide-out **Node Inspector Panel** displaying live throughput metrics, current queue saturation, operating upkeep, and tier badge.
-  - **Upgrade (T1 → T2 → T3):** Upgrading boosts processing speed (+40%) and expands request buffer capacity (+50%) for an upgrade investment (`PurchaseCost × 0.75 × Tier`), triggering a pulse animation.
-  - **Decommission (Sell):** Selling refunds 60% of base capital invested (`PurchaseCost × 0.60 × Tier`), cleanly severs all upstream routing connections, and deconstructs physical cables.
-- **Physicalized Cable Links & Node Wiring:** 
-  - Left-click any deployed node to select it as the **Source**. A glowing, pulsing **cybernetic selection ring** appears around the node at floor level.
-  - Left-click another node to establish a link. A physicalized **catenary sagging cable** links the two nodes, complete with:
-    - **Surface Transceiver Plugs:** RJ45/SFP+ transceiver collars dynamically flush-mounted to any node's outer collider surface (spheres, cubes, cylinders, or thin walls) with glowing LED indicators (Green for sender, Cyan for receiver).
-    - **Solid High-Definition Cable:** Rendered via a unified, anti-aliased LineRenderer in vibrant cyber-cyan (`#38BDF8`) with zero Z-fighting or stippling artifacts.
-    - **Catenary Suspension:** Multi-point sagging arc (28 segments) suspended gracefully in mid-air with guaranteed floor clearance (`y >= 0.22f`).
-    - **Guided Payload Animation:** Network request packets in `TrafficVisualizer` glide smoothly along the exact curvature of the cable from output port to input port.
-  - Right-click or press **`Escape`** at any time to cancel placement mode or deselect nodes.
-
-### Wave-Based Escalating Traffic Progression
-- **Preparation & Warmup Countdown:** Each session opens with a 15-second grace period displayed in the top HUD banner to wire up starter architecture.
-- **Escalating Wave Difficulty:** Waves advance every 45 seconds, compounding traffic RPS (+25% per wave) and malicious threat frequency (+2% per wave).
-- **Dynamic Wave HUD Banner:** Displays current wave number, animated progress bar (`█░`), and live traffic difficulty multiplier (e.g. `x1.5`).
+- **Placement:** The ghost preview pulses green where placement is valid and red where it is blocked (too close to another node, or not enough budget). The price shown on the dock is exactly what is charged.
+- **Node Inspector:** Clicking a node opens an inspector with its description, a live queue bar, throughput, upkeep, lifetime stats (served / routed / dropped / blocked / breaches), its outputs, circuit-breaker and auto-scaler state, and **UPGRADE**, **UNWIRE** and **SELL** buttons.
+  - **Upgrade (T1 → T2 → T3):** +40% processing speed and +50% queue capacity for `PurchaseCost × 0.75 × Tier`.
+  - **Sell:** Refunds `PurchaseCost × 0.60 × Tier` and removes every cable to and from the node.
+- **Routing:** Every routing node sends each request to outputs that *serve* that type first, then to outputs that merely *accept* it, round-robin, spilling over to the next target when one is full. Only when nothing can take it is the request sent to a Dead-Letter Queue or dropped.
+- **Deadlines (SLOs):** Static 4 s, Read 5 s, Write 6 s, Search 6 s, Upload 8 s, Inference 9 s. A request still queued past its deadline is dropped.
+- **Cables & Packets:** Cables sag between surface-mounted plugs and shift cyan → amber → red as the target's queue fills. Packets, coloured by request type, travel along the actual cable curve (pooled, capped at 250 on screen).
 
 ### Defeat & Game-Over Conditions
-The simulation continuously audits financial solvency and service delivery:
-- **Bankruptcy:** Triggered when operating capital drops below **-$1,000**.
-- **SLA Collapse:** Triggered when customer trust / reputation reaches **0%**.
-- **Post-Mortem Screen:** Freezes the simulation loop and presents a dark glassmorphic post-mortem card detailing time survived, legitimate requests served, peak ingress throughput (RPS), final Goodput SLA %, and total lifetime revenue earned, with a one-click **Restart Simulation** button.
+- **Bankruptcy:** Operating capital drops below **-$1,000**.
+- **SLA Collapse:** Reputation reaches **0%**.
+- **Campaign only:** More breaches than the level allows, or the optional time limit expires.
+- The game-over screen shows time survived, wave reached, requests served, goodput, drops, blocks, breaches, peak traffic, revenue and upkeep, plus the **last drop reason** and **last breached node** to explain what went wrong. Buttons: **TRY AGAIN** / **RETRY LEVEL** and **MAIN MENU**.
 
-### Camera Controls & Navigation
-- **Pan View:** Press **`W`**, **`A`**, **`S`**, **`D`** (or arrow keys) to smoothly pan the camera across the grid floor relative to your screen view. Hold **`Left-Shift`** to sprint / pan at double speed.
-- **Zoom In / Out:** Use the **Mouse Scroll Wheel** to dolly smoothly along the camera's sightline.
-
-### Modernized Command HUD & Quickbar
-- **Top Command Header:** Glassmorphic status bar displaying real-time formatted metrics (Budget, Traffic RPS, Goodput %, Reputation %, Drops, and Breaches) with color coding and status pills.
-- **Horizontal Scrolling Quickbar:** High-capacity bottom dock with smooth mouse wheel scroll, `<` / `>` arrow navigation buttons, active slot auto-centering, and live purchase cost tags.
-- **Wave Progress Indicator:** Real-time wave tracker with countdown timers and difficulty meters.
-- **Live Node Selection Rings:** Selected nodes project an animated holographic circle on the floor plane.
-- **Node Inspector Card:** Live slide-out telemetry drawer showing node tier, live queue load, processing speed, upkeep, upgrade button, and decommission button.
-- **Interactive Tooltips:** Hovering over nodes in the topology displays live queue capacity (`queue/max`), tier, and operating upkeep without blocking mouse raycasts.
+### Command HUD
+- **Top bar:** Brand and current mode; stat chips for Budget (with net income per minute), Traffic, Goodput (coloured against the level's target), Reputation, Drops (+ HTTP 429 count) and Breaches (+ blocked count); speed controls (`«` `||` `»`), help (`?`) and **MENU** (pause menu).
+- **Phase card (top-left):** Preparation countdown with **START ►**, the current wave with difficulty and next-wave timer, or the campaign clock and progress bar.
+- **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic and a colour legend for the 7 request types with their rewards.
+- **Alerts:** Stacked toasts colour-coded as info, success, warning or danger; repeated messages merge into one with a ×N counter.
+- **Pause menu (Esc / MENU):** Resume, How to Play, Restart, Main Menu. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
+- **Help overlay (H / F1 / ?):** Controls, request types with destinations and rewards, and the core rules. Shown automatically the first time you play.
+- **Tooltips:** Hovering a node shows its type, description, live queue, rate, upkeep and outputs; it lights the node up and stays on screen.
 
 ---
 
@@ -227,31 +233,21 @@ Simulates Kubernetes Horizontal Pod Autoscaling (HPA) and AWS Auto Scaling Group
 - **Scale-Down Policy:** If cluster queue saturation $\le 20\%$ for sustained duration (8s), cleanly drains and decommissions the extra replica workers, reducing operating upkeep ($12/min per replica).
 
 ### 3. 📐 Architectural Tier Connection Validation
-Enforces cloud architectural tiers directly during wiring and cable creation in [NodePlacementManager.cs](Assets/Scripts/NodePlacementManager.cs):
-- **Ingress $\rightarrow$ Data Tier Restriction:** Public Ingress (`TrafficGeneratorNode`) cannot connect directly to internal Databases, Object Storage, or Search Engines without passing through a security or routing tier (Firewall, API Gateway, or Load Balancer).
-- **Load Balancer $\rightarrow$ Data Tier Restriction:** Layer-7 Load Balancers cannot wire directly to raw SQL databases or Object Storage without passing through application servers (`ComputeNode`, `ServerlessNode`, `GPUClusterNode`, or `CacheNode`).
-- **Data Persistence Backward Flow Restriction:** Databases, Object Storage, and Read Replicas cannot route backwards into Ingress sources.
-- **Dead-Letter Queue Isolation:** Dead-Letter Queues cannot route backwards into Ingress.
-- **Interactive Feedback:** Any invalid connection attempt is immediately blocked with an explanatory educational alert toast and visual warning at the target node.
+Enforced when wiring in [NodePlacementManager.cs](Assets/Scripts/NodePlacementManager.cs). Invalid attempts are rejected with an explanatory alert, and the drag preview line turns red before you release:
+- **No self-links or duplicates.**
+- **Nothing routes into a Traffic Generator** — generators are ingress sources only.
+- **No two-node loops** (A → B when B → A already exists).
+- **Terminal data stores (Database, Storage) never forward** — they complete requests.
+- **Ingress → Data tier:** A Traffic Generator cannot connect straight to a Database, Read Replica, Storage or Search Engine; route through a Firewall, API Gateway or Load Balancer first.
+- **Load Balancer → Data tier:** A Load Balancer cannot wire straight to a Database or Storage; put Compute, Serverless or a Cache in between.
+- **Dead-Letter Queues** may only re-drive into Compute, Serverless or a Message Queue.
 
-### 4. 🎨 Polish & Responsive Header HUD ([HUDManager.cs](Assets/Scripts/HUDManager.cs))
-- **Non-Overlapping Adaptive Layout:** Partitioned top header reserving 270px on the left for the animated `CLOUDOPS DEFENDER` brand card and 265px on the right for navigation (`[MENU]`) and simulation speed controls (`[<<] [||] [>>]`).
-- **Dynamic Centered Statistics:** All 6 telemetry indicators (Budget, Traffic RPS, Goodput %, Reputation %, Drops, and Breaches) dynamically scale and center within the available middle region at crisp 15f typography, preventing text or button overlaps across all 16:9, 16:10, and ultrawide resolutions.
+### 4. 🎨 Resolution-Independent UI ([HUDManager.cs](Assets/Scripts/HUDManager.cs), [UIFactory.cs](Assets/Scripts/UIFactory.cs))
+- Both scenes scale the UI from a 1920×1080 reference (`CanvasScaler` → *Scale With Screen Size*, match 0.5), so the layout looks the same on 1080p, 1440p, 4K and ultrawide. The build dock stretches with the screen and scrolls when the slots don't fit.
+- `UIFactory` provides the shared palette, procedurally generated sprites (rounded panels, circles, stars, soft glows) and builders for panels, text and buttons. No art assets are needed, and the UI only uses characters that exist in the default TextMesh Pro font (the old emoji and ★ glyphs rendered as empty boxes).
 
 ### 5. ⚠️ Infrastructure Collapse & Defeat Modal
-When infrastructure fails or operating constraints are violated, the game halts simulation time and presents an interactive debrief modal rather than abruptly freezing or exiting:
-- **Defeat Triggers:**
-  - **Bankruptcy Defeat:** Operating budget falls below -$1,000 (`Budget <= -$1,000`).
-  - **SLA Collapse:** Customer reputation drops to 0% due to unhandled packet drops or cyber breaches (`Reputation <= 0%`).
-  - **Breach Limit Exceeded:** In Campaign mode, malicious intrusions exceed scenario tolerance (`Breaches > MaxAllowedBreaches`).
-  - **SLA Deadline Expired:** In timed Campaign mode, mission duration exceeds deadline (`LevelElapsedTime >= TimeLimitSeconds`).
-- **Modal Capabilities & Visual Clarity:**
-  - **High-Contrast Deep Navy Backdrop:** Darkened full-screen scrim (`0.015, 0.025, 0.05, 0.94`) with top-sibling priority (`SetAsLastSibling()`) that cleanly covers the viewport.
-  - **HUD De-Cluttering:** Automatically hides the bottom quickbar, control hints, node inspector, wave timer, sparkline, and speed buttons so the player's focus is on the failure analysis.
-  - **Post-Incident Telemetry Breakdown:** Reports elapsed survival time, total legitimate requests served, peak ingress throughput (RPS), final Goodput SLA compliance, and gross revenue generated.
-  - **`[🔄 RESTART LEVEL]` Option:** Restarts the current Campaign level (or reloads the sandbox/survival simulation) and unfreezes simulation time (`Time.timeScale = 1.0f`).
-  - **`[🏠 MAIN MENU]` Option:** Returns the player to `MainMenu.unity` to choose another mode or review the Architecture Reference Guide.
-  - **Input Safeguards:** Locks out camera panning, keyboard node shortcuts (`[1]`–`[0]`), and cable dragging while the modal is active. Cursor is automatically unlocked and made visible.
+See **Defeat & Game-Over Conditions** above. When the game ends, the simulation freezes, the gameplay HUD is hidden, and all world input (camera, hotkeys, wiring, undo) is locked until you choose an option.
 
 ---
 
@@ -259,12 +255,12 @@ When infrastructure fails or operating constraints are violated, the game halts 
 
 The simulation features a real-time observability engine via [NetworkTelemetry](Assets/Scripts/NetworkTelemetry.cs) and [HUDManager](Assets/Scripts/HUDManager.cs):
 
-- **💰 Budget:** Operating capital. Increases with successful request completions; decreases with node upkeep costs and security breach penalties.
-- **⚡ RPS (Requests Per Second):** Live throughput measurement of network traffic across the topology.
-- **📈 Goodput (%):** Ratio of successfully completed legitimate requests relative to total generated requests.
-- **⭐ Reputation:** SLA and customer trust rating. Slowly regenerates, but drops rapidly during dropped requests or system breaches.
-- **🚫 Drops:** Requests dropped due to unhandled queues or full buffer capacities.
-- **⚠️ Breaches:** Malicious attacks that bypassed perimeter security and hit compute servers.
+- **💰 Budget:** Operating capital. Increases with served requests; decreases with upkeep (charged every 5 s once traffic has started) and breach penalties (-$25). The chip also shows **net income per minute** (rolling 60 s revenue minus current upkeep). Refunds from selling or undo are not counted as revenue.
+- **⚡ Traffic:** Requests generated per second, with a 60 s sparkline and peak value.
+- **📈 Goodput (%):** Served ÷ (served + dropped + breached + throttled). Blocked attacks and parked dead letters don't count against you.
+- **⭐ Reputation:** Customer trust. Regenerates +0.5/s; -0.5 per drop, -0.1 per HTTP 429, -5 per breach. Dropped or timed-out *attacks* cost nothing.
+- **🚫 Drops:** Legitimate requests lost to full queues, missed deadlines or missing routes. The last reason is kept for the game-over screen.
+- **⚠️ Breaches:** Attacks that reached an internal service.
 
 ---
 
@@ -279,28 +275,33 @@ Assets/
 │   ├── MainMenu.unity           # Title screen, mode selector, level modal & architecture guide
 │   └── SampleScene.unity        # Main interactive 3D simulation scene
 ├── Scripts/             # Core simulation logic & managers
-│   ├── AutoScaler.cs            # Dynamic compute replica auto-scaling & cluster manager
-│   ├── BaseNode.cs              # Base abstract class for network nodes
-│   ├── CableLink.cs             # Physicalized catenary sagging cables with transceiver plugs
-│   ├── CameraController.cs      # Screen-relative panning & sightline zoom
+│   ├── ApiGatewayNode.cs        # Token-bucket rate limiter (HTTP 429)
+│   ├── AuthNode.cs              # Identity provider (blocks 90% of attacks)
+│   ├── AutoScaler.cs            # Compute replica auto-scaling
+│   ├── BaseNode.cs              # Base class: queue, routing, outcomes, labels, node registry
+│   ├── CableLink.cs             # Cable registry + catenary cables that packets follow
+│   ├── CameraController.cs      # Screen-relative panning, zoom & zoom-to-fit
 │   ├── CampaignLevel.cs         # ScriptableObject schema for campaign scenarios & objectives
-│   ├── CampaignManager.cs       # Persistent singleton managing game modes, level progress & stars
-│   ├── CDNNode.cs               # CDN caching node
-│   ├── CacheNode.cs             # Redis-style database query cache
-│   ├── CircuitBreaker.cs        # CLOSED/OPEN/HALF-OPEN circuit breaker with status LED & fallback
-│   ├── ComputeNode.cs           # Backend processing node
-│   ├── DatabaseNode.cs          # SQL/NoSQL data persistence layer
-│   ├── FirewallNode.cs          # Threat detection & packet filtering
-│   ├── HUDManager.cs            # Live telemetry header, quickbar, objective tracker & modals
-│   ├── LoadBalancerNode.cs      # Round-robin request router
-│   ├── MainMenuManager.cs       # Main menu UI driver, level select modal & reference guide
-│   ├── NetworkRequest.cs        # Request payload definition
-│   ├── NetworkTelemetry.cs      # System economics & metrics tracker
-│   ├── NodePlacementManager.cs  # Player input, node placement & service locking
-│   ├── StorageNode.cs           # S3-style object storage node
-│   ├── TooltipManager.cs        # Real-time node inspection tooltips
+│   ├── CampaignManager.cs       # Persistent game mode, level progress, unlocking & stars
+│   ├── CDNNode.cs / CacheNode.cs / DatabaseNode.cs / StorageNode.cs / ReadReplicaNode.cs / SearchEngineNode.cs
+│   ├── CircuitBreaker.cs        # CLOSED/OPEN/HALF-OPEN breaker with status LED & fallback
+│   ├── ComputeNode.cs / GPUClusterNode.cs / ServerlessNode.cs
+│   ├── DeadLetterQueueNode.cs / MessageQueueNode.cs / PubSubNode.cs
+│   ├── FirewallNode.cs          # Edge attack filtering (85%)
+│   ├── HUDManager.cs            # Top bar, phase card, objectives, traffic card, alerts, inspector, dock
+│   ├── HUDManager.Overlays.cs   # Pause menu, help, campaign briefing, game over & victory screens
+│   ├── LoadBalancerNode.cs      # Type-aware round-robin router
+│   ├── MainMenuManager.cs       # Main menu, level select (unlocking + stars) & guide
+│   ├── NetworkRequest.cs        # Request model + per-type reward, deadline, colour, destination
+│   ├── NetworkTelemetry.cs      # Economy, metrics, speed/pause, defeat conditions
+│   ├── NodePlacementManager.cs  # Placement, ghost preview, wiring rules, context menu
+│   ├── TooltipManager.cs        # Hover tooltips + node hover highlight
 │   ├── TrafficGeneratorNode.cs  # Ingress traffic generator
-│   └── TrafficVisualizer.cs     # Real-time packet path visualizer
+│   ├── TrafficVisualizer.cs     # Pooled packets travelling along cables
+│   ├── UIFactory.cs             # Shared UI palette, generated sprites & widget builders
+│   ├── UndoManager.cs           # Ctrl+Z for placement, wiring & upgrades
+│   ├── VFXManager.cs            # Particle bursts & floating text (shared materials, rate-limited)
+│   └── WaveManager.cs           # Preparation phase & survival wave escalation
 └── Settings/            # URP and Project configuration assets
     └── Levels/                  # Campaign scenario ScriptableObject assets (Level 1, 2, 3)
 ```
@@ -352,8 +353,13 @@ Auto-Scaling enables a compute node to dynamically spawn and decommission worker
 1. Open `Assets > Scenes > SampleScene.unity` and press **Play (▶️)**.
 2. Deploy a **Traffic Generator** `[1]` and a **Database** `[7]`.
 3. Attempt to wire the **Traffic Generator directly to the Database** (either by dragging between them or clicking one then the other).
-4. **Result:** The connection is rejected, a red warning effect triggers, and an on-screen toast displays:
-   > *"Tier Violation: Public Ingress cannot connect directly to internal Databases or Storage. Route through a Firewall, API Gateway, or Load Balancer first."*
+4. **Result:** The connection is rejected, an "INVALID" marker appears over the target, and an alert explains why:
+   > *"Tier violation: public ingress cannot reach the data tier directly. Route through a Firewall, API Gateway or Load Balancer first."*
 5. Deploy a **Compute Node** `[3]`, connect `Traffic Generator -> Load Balancer -> Compute Node -> Database`.
 6. **Result:** The connection succeeds cleanly with vibrant cyan catenary cables!
 
+### 4. Main Menu Note
+`MainMenu.unity` still contains an older copy of the menu that was saved into the scene. `MainMenuManager` deletes and rebuilds it every time the scene starts, so you don't need to do anything. If you want the editor's Scene view to match the game, you can optionally delete the `MainMenuRoot`, `LevelSelectModal` and `GuideModal` objects under the menu's Canvas and save the scene.
+
+### 5. Resetting Campaign Progress
+Stars and the "seen help" flag are stored in `PlayerPrefs`. To reset them, use **Edit > Clear All PlayerPrefs** in the Unity Editor.

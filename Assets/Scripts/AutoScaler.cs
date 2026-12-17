@@ -124,30 +124,41 @@ public class AutoScaler : MonoBehaviour
 
         if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.Budget < ReplicaCost)
         {
-            Debug.LogWarning($"[AUTOSCALER] Cannot scale up {_primaryNode.NodeName}: Insufficient budget (${NetworkTelemetry.Instance.Budget:N0} < ${ReplicaCost:N0}).");
-            HUDManager.Instance?.ShowAlert($"[AUTOSCALER] Need ${ReplicaCost:N0} to scale up compute replica!");
+            HUDManager.Instance?.ShowAlert($"Auto-scaler needs ${ReplicaCost:N0} to add a {_primaryNode.NodeName} replica", AlertType.Warning);
             return false;
         }
 
-        // Deduct provisioning cost
-        NetworkTelemetry.Instance?.DeductCost(ReplicaCost);
-
-        // Find adjacent position (offset horizontally along X axis)
-        int replicaIndex = _spawnedReplicas.Count + 1;
-        Vector3 spawnPos = transform.position + new Vector3(2.5f * replicaIndex, 0f, 0f);
-
-        // Instantiate clone
-        GameObject replicaObj = Instantiate(gameObject, spawnPos, transform.rotation);
-        replicaObj.name = $"{_primaryNode.NodeName}_Replica_{replicaIndex}";
-
-        BaseNode replicaNode = replicaObj.GetComponent<BaseNode>();
-        if (replicaNode != null)
+        if (!TryFindFreeSpot(out Vector3 spawnPos))
         {
-            replicaNode.NodeName = $"{_primaryNode.NodeName} #{replicaIndex + 1}";
-            replicaNode.BaseUpkeepPerMinute = ReplicaUpkeepPerMinute;
+            HUDManager.Instance?.ShowAlert($"Auto-scaler: no free space next to {_primaryNode.NodeName}", AlertType.Warning);
+            return false;
         }
 
-        // Configure replica AutoScaler as passive worker
+        NetworkTelemetry.Instance?.DeductCost(ReplicaCost);
+
+        int replicaNumber = _spawnedReplicas.Count + 2;
+        GameObject replicaObj = Instantiate(gameObject, spawnPos, transform.rotation);
+        replicaObj.name = $"{gameObject.name}_Replica_{replicaNumber}";
+
+        BaseNode replicaNode = replicaObj.GetComponent<BaseNode>();
+        if (replicaNode == null)
+        {
+            Destroy(replicaObj);
+            return false;
+        }
+
+        // Instantiate copies runtime children (labels, cables, LEDs): strip the stale copies.
+        replicaNode.StripClonedRuntimeChildren();
+        replicaNode.SetBaseScale(_primaryNode.BaseScale);
+        replicaNode.NodeName = $"{_primaryNode.NodeName} #{replicaNumber}";
+        replicaNode.PurchaseCost = ReplicaCost;
+        replicaNode.BaseUpkeepPerMinute = ReplicaUpkeepPerMinute;
+        replicaNode.Tier = _primaryNode.Tier;
+        replicaNode.MaxQueueCapacity = _primaryNode.MaxQueueCapacity;
+        replicaNode.ProcessingRatePerSecond = _primaryNode.ProcessingRatePerSecond;
+        replicaNode.OutputNodes.Clear();
+        replicaNode.RefreshLabel();
+
         AutoScaler replicaScaler = replicaObj.GetComponent<AutoScaler>();
         if (replicaScaler != null)
         {
@@ -156,44 +167,59 @@ public class AutoScaler : MonoBehaviour
         }
 
         // Auto-wire topology:
-        // 1. Upstream nodes feeding primary node should also feed the replica
-        BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
-        foreach (var upstream in allNodes)
+        // 1. Every upstream node feeding the primary also feeds the replica.
+        foreach (var upstream in BaseNode.AllNodes)
         {
-            if (upstream != null && upstream != _primaryNode && upstream != replicaNode && upstream.OutputNodes.Contains(_primaryNode))
+            if (upstream != null && upstream != _primaryNode && upstream != replicaNode &&
+                upstream.OutputNodes.Contains(_primaryNode))
             {
-                if (!upstream.OutputNodes.Contains(replicaNode))
-                {
-                    upstream.OutputNodes.Add(replicaNode);
-                    NodePlacementManager.Instance?.CreateCableVisual(upstream, replicaNode);
-                }
+                upstream.ConnectTo(replicaNode);
             }
         }
 
-        // 2. Replica connects to all downstream targets that the primary connects to
-        if (replicaNode != null)
+        // 2. The replica connects to every downstream target of the primary.
+        foreach (var downstream in _primaryNode.OutputNodes)
         {
-            replicaNode.OutputNodes.Clear();
-            foreach (var downstream in _primaryNode.OutputNodes)
-            {
-                if (downstream != null)
-                {
-                    replicaNode.OutputNodes.Add(downstream);
-                    NodePlacementManager.Instance?.CreateCableVisual(replicaNode, downstream);
-                }
-            }
+            if (downstream != null) replicaNode.ConnectTo(downstream);
         }
 
         _spawnedReplicas.Add(replicaNode);
 
-        // Effects & Alerts
         VFXManager.Instance?.SpawnParticleBurst(spawnPos, _primaryNode.NodeColor, 16, 2.0f, 0.08f);
         VFXManager.Instance?.SpawnFloatingText(spawnPos, "+SCALE UP", new Color(0.22f, 0.82f, 1f));
-        HUDManager.Instance?.ShowAlert($"[AUTOSCALER] Scaled UP {_primaryNode.NodeName} to {ActiveReplicaCount} replicas (-${ReplicaCost:N0})");
-        Debug.Log($"[AUTOSCALER] Scaled UP {_primaryNode.NodeName} -> {ActiveReplicaCount} active replicas.");
+        HUDManager.Instance?.ShowAlert($"Auto-scaled {_primaryNode.NodeName} up to {ActiveReplicaCount} instances (-${ReplicaCost:N0})", AlertType.Info);
+        Debug.Log($"[AUTOSCALER] Scaled UP {_primaryNode.NodeName} -> {ActiveReplicaCount} instances.");
 
         HUDManager.Instance?.UpdateNodeInspector();
         return true;
+    }
+
+    /// <summary>Finds an unoccupied grid cell near the primary node.</summary>
+    private bool TryFindFreeSpot(out Vector3 position)
+    {
+        Vector3 origin = transform.position;
+        Vector3[] offsets =
+        {
+            new Vector3(2f, 0f, 0f), new Vector3(-2f, 0f, 0f), new Vector3(0f, 0f, 2f), new Vector3(0f, 0f, -2f),
+            new Vector3(2f, 0f, 2f), new Vector3(-2f, 0f, 2f), new Vector3(2f, 0f, -2f), new Vector3(-2f, 0f, -2f),
+            new Vector3(4f, 0f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0f, 0f, 4f), new Vector3(0f, 0f, -4f)
+        };
+
+        foreach (var off in offsets)
+        {
+            Vector3 candidate = new Vector3(Mathf.Round(origin.x + off.x), origin.y, Mathf.Round(origin.z + off.z));
+            bool occupied = NodePlacementManager.Instance != null
+                ? NodePlacementManager.Instance.IsPositionOccupied(candidate, 1.2f)
+                : false;
+            if (!occupied)
+            {
+                position = candidate;
+                return true;
+            }
+        }
+
+        position = origin;
+        return false;
     }
 
     public bool TryScaleDown()
@@ -211,7 +237,7 @@ public class AutoScaler : MonoBehaviour
             VFXManager.Instance?.SpawnFloatingText(pos, "-SCALE DOWN", new Color(0.6f, 0.65f, 0.75f));
         }
 
-        HUDManager.Instance?.ShowAlert($"[AUTOSCALER] Scaled DOWN {_primaryNode.NodeName} to {ActiveReplicaCount} replicas.");
+        HUDManager.Instance?.ShowAlert($"Auto-scaled {_primaryNode.NodeName} down to {ActiveReplicaCount} instances", AlertType.Info);
         Debug.Log($"[AUTOSCALER] Scaled DOWN {_primaryNode.NodeName} -> {ActiveReplicaCount} active replicas.");
 
         HUDManager.Instance?.UpdateNodeInspector();
@@ -227,6 +253,7 @@ public class AutoScaler : MonoBehaviour
             {
                 if (replica != null)
                 {
+                    BaseNode.RemoveFromTopology(replica);
                     Destroy(replica.gameObject);
                 }
             }

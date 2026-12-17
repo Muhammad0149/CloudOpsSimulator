@@ -27,6 +27,15 @@ public class CameraController : MonoBehaviour
     {
         if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver) return;
 
+        // Modal dialogs (pause, help, briefing) own the keyboard and mouse wheel.
+        bool blocked = HUDManager.Instance != null && HUDManager.Instance.IsInputBlocked;
+        if (blocked)
+        {
+            transform.position = Vector3.Lerp(transform.position, _targetPosition, Time.unscaledDeltaTime * Smoothing);
+            return;
+        }
+        bool ctrlHeld = Keyboard.current != null && (Keyboard.current.leftCtrlKey.isPressed || Keyboard.current.rightCtrlKey.isPressed);
+
         Vector3 pos = _targetPosition;
 
         // Calculate screen-relative planar directions so WASD always moves relative to the view
@@ -43,7 +52,7 @@ public class CameraController : MonoBehaviour
         Keyboard kb = Keyboard.current;
         float currentSpeed = PanSpeed;
 
-        if (kb != null)
+        if (kb != null && !ctrlHeld)
         {
             if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed)
                 currentSpeed *= SprintMultiplier;
@@ -72,11 +81,14 @@ public class CameraController : MonoBehaviour
 
         if (moveDir.sqrMagnitude > 0.001f)
         {
-            pos += moveDir.normalized * (currentSpeed * Time.deltaTime);
+            // Unscaled: the camera must keep working while the simulation is paused or at 3x.
+            pos += moveDir.normalized * (currentSpeed * Time.unscaledDeltaTime);
         }
 
         Mouse mouse = Mouse.current;
-        if (mouse != null)
+        bool overUI = UnityEngine.EventSystems.EventSystem.current != null &&
+                      UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+        if (mouse != null && !overUI)
         {
             float rawScroll = mouse.scroll.ReadValue().y;
             if (Mathf.Abs(rawScroll) > 0.01f)
@@ -111,15 +123,15 @@ public class CameraController : MonoBehaviour
     /// <summary>
     /// Automatically frames all placed nodes in the viewport.
     /// </summary>
-    private void ZoomToFit()
+    public void ZoomToFit()
     {
-        BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
-        if (allNodes.Length == 0) return;
+        var allNodes = BaseNode.AllNodes;
+        if (allNodes.Count == 0) return;
 
         Vector3 center = Vector3.zero;
         foreach (var node in allNodes)
             center += node.transform.position;
-        center /= allNodes.Length;
+        center /= allNodes.Count;
 
         float maxDist = 0f;
         foreach (var node in allNodes)

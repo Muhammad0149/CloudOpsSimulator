@@ -1,75 +1,94 @@
 using UnityEngine;
 
+/// <summary>
+/// Public ingress: simulated clients generating a weighted mix of request types.
+/// Weights are normalised, so they do not need to sum to exactly 1.
+/// Traffic only flows once the preparation phase is over (see <see cref="WaveManager"/>).
+/// </summary>
 public class TrafficGeneratorNode : BaseNode
 {
     protected override string DefaultNodeName => "Traffic Generator";
-    protected override Color DefaultNodeColor => Color.yellow;
+    protected override Color DefaultNodeColor => new Color(0.98f, 0.80f, 0.08f);
 
     protected override float DefaultPurchaseCost => 0f;
     protected override float DefaultBaseUpkeep => 0f;
 
+    public override NodeCategory Category => NodeCategory.Ingress;
+    public override string Description => "Internet clients. Emits a mix of request types — wire it to a Firewall, Gateway or Load Balancer.";
+
+    // Nothing may be routed into a traffic source.
+    public override bool Accepts(RequestType type) => false;
+
     public float RequestsPerSecond = 1f;
 
-    [Header("Traffic Distribution (must sum to 1.0)")]
-    [Range(0f, 1f)] public float StaticChance    = 0.30f;
-    [Range(0f, 1f)] public float ReadChance       = 0.20f;
-    [Range(0f, 1f)] public float WriteChance      = 0.15f;
-    [Range(0f, 1f)] public float UploadChance     = 0.05f;
-    [Range(0f, 1f)] public float SearchChance     = 0.10f;
-    [Range(0f, 1f)] public float MaliciousChance  = 0.20f;
-    // Inference gets the remainder (defaults to 0.00)
+    [Header("Traffic Mix (relative weights)")]
+    [Range(0f, 1f)] public float StaticChance    = 0.28f;
+    [Range(0f, 1f)] public float ReadChance      = 0.22f;
+    [Range(0f, 1f)] public float WriteChance     = 0.12f;
+    [Range(0f, 1f)] public float UploadChance    = 0.06f;
+    [Range(0f, 1f)] public float SearchChance    = 0.08f;
+    [Range(0f, 1f)] public float MaliciousChance = 0.18f;
+    [Range(0f, 1f)] public float InferenceChance = 0.06f;
 
     private float _spawnTimer;
+
+    public bool IsEmitting => WaveManager.Instance == null || WaveManager.Instance.TrafficEnabled;
 
     protected override void Update()
     {
         base.Update();
 
+        if (!IsEmitting || RequestsPerSecond <= 0f) return;
+
         _spawnTimer += Time.deltaTime;
-        if (_spawnTimer >= (1f / RequestsPerSecond))
+        float interval = 1f / RequestsPerSecond;
+        int guard = 0;
+        while (_spawnTimer >= interval && guard++ < 32)
         {
-            _spawnTimer = 0f;
+            _spawnTimer -= interval;
             GenerateTraffic();
         }
     }
+
+    protected override string GetLabelStatusText() =>
+        IsEmitting ? $"{RequestsPerSecond:F1} req/s" : "STANDBY";
+
+    protected override float GetLabelFill() =>
+        IsEmitting ? Mathf.Clamp01(RequestsPerSecond / 10f) : 0f;
 
     private void GenerateTraffic()
     {
         RequestType type = RollRequestType();
         NetworkRequest req = new NetworkRequest(type);
-
         NetworkTelemetry.Instance?.RegisterRequestSpawned();
         ForwardRequest(req);
     }
 
-    /// <summary>
-    /// Picks a RequestType using weighted random selection based on
-    /// the Inspector-configured distribution sliders.
-    /// </summary>
+    /// <summary>Copies a traffic profile (used by campaign levels).</summary>
+    public void ApplyProfile(float rps, float stat, float read, float write, float upload, float search, float malicious, float inference)
+    {
+        RequestsPerSecond = rps;
+        StaticChance = stat;
+        ReadChance = read;
+        WriteChance = write;
+        UploadChance = upload;
+        SearchChance = search;
+        MaliciousChance = malicious;
+        InferenceChance = inference;
+    }
+
     private RequestType RollRequestType()
     {
-        float roll = Random.value;
-        float cumulative = 0f;
+        float total = StaticChance + ReadChance + WriteChance + UploadChance + SearchChance + MaliciousChance + InferenceChance;
+        if (total <= 0f) return RequestType.Static;
 
-        cumulative += StaticChance;
-        if (roll < cumulative) return RequestType.Static;
-
-        cumulative += ReadChance;
-        if (roll < cumulative) return RequestType.Read;
-
-        cumulative += WriteChance;
-        if (roll < cumulative) return RequestType.Write;
-
-        cumulative += UploadChance;
-        if (roll < cumulative) return RequestType.Upload;
-
-        cumulative += SearchChance;
-        if (roll < cumulative) return RequestType.Search;
-
-        cumulative += MaliciousChance;
-        if (roll < cumulative) return RequestType.Malicious;
-
-        // Remainder goes to Inference
+        float roll = Random.value * total;
+        if ((roll -= StaticChance) < 0f) return RequestType.Static;
+        if ((roll -= ReadChance) < 0f) return RequestType.Read;
+        if ((roll -= WriteChance) < 0f) return RequestType.Write;
+        if ((roll -= UploadChance) < 0f) return RequestType.Upload;
+        if ((roll -= SearchChance) < 0f) return RequestType.Search;
+        if ((roll -= MaliciousChance) < 0f) return RequestType.Malicious;
         return RequestType.Inference;
     }
 }

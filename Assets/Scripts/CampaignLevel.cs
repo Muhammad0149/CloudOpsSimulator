@@ -24,7 +24,7 @@ public class CampaignLevel : ScriptableObject
     // If empty, all services are allowed. Otherwise, only these indices are unlocked.
     public int[] AllowedNodeIndices = new int[] { 0, 1, 2, 5 };
 
-    [Header("Traffic Generation Profile")]
+    [Header("Traffic Generation Profile (relative weights)")]
     public float RequestsPerSecond = 1.5f;
     [Range(0f, 1f)] public float MaliciousChance = 0.0f;
     [Range(0f, 1f)] public float StaticChance = 0.50f;
@@ -32,6 +32,7 @@ public class CampaignLevel : ScriptableObject
     [Range(0f, 1f)] public float WriteChance = 0.0f;
     [Range(0f, 1f)] public float UploadChance = 0.50f;
     [Range(0f, 1f)] public float SearchChance = 0.0f;
+    [Range(0f, 1f)] public float InferenceChance = 0.0f;
 
     [Header("Win Objectives")]
     public int TargetSuccessfulRequests = 30;

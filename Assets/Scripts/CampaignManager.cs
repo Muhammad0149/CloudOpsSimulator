@@ -13,6 +13,9 @@ public class CampaignManager : MonoBehaviour
 {
     public static CampaignManager Instance { get; private set; }
 
+    public const string GameSceneName = "SampleScene";
+    public const string MenuSceneName = "MainMenu";
+
     [Header("Game Mode State")]
     public GameMode CurrentMode = GameMode.Survival;
     public int ActiveLevelIndex = 0;
@@ -28,6 +31,9 @@ public class CampaignManager : MonoBehaviour
     public float LevelElapsedTime = 0f;
     public bool IsLevelCompleted { get; private set; } = false;
 
+    public bool IsCampaign => CurrentMode == GameMode.Campaign && CurrentLevel != null;
+    public bool HasNextLevel => ActiveLevelIndex + 1 < Levels.Count;
+
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -38,6 +44,8 @@ public class CampaignManager : MonoBehaviour
 
         Instance = this;
         DontDestroyOnLoad(gameObject);
+        Levels.RemoveAll(l => l == null);
+        Levels.Sort((a, b) => a.LevelNumber.CompareTo(b.LevelNumber));
     }
 
     private void OnEnable()
@@ -52,7 +60,7 @@ public class CampaignManager : MonoBehaviour
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
-        if (scene.name == "SampleScene")
+        if (scene.name == GameSceneName)
         {
             ApplyModeSettings();
         }
@@ -69,147 +77,133 @@ public class CampaignManager : MonoBehaviour
         Breaches = 0;
         LevelElapsedTime = 0f;
 
+        if (NetworkTelemetry.Instance == null) return;
+
         if (CurrentMode == GameMode.Sandbox)
         {
-            if (NetworkTelemetry.Instance != null)
-            {
-                NetworkTelemetry.Instance.Budget = 99999f;
-                NetworkTelemetry.Instance.Reputation = 100f;
-            }
-            HUDManager.Instance?.ShowAlert("SANDBOX MODE: Infinite Capital & Relaxed Penalties");
+            NetworkTelemetry.Instance.Budget = 99999f;
+            NetworkTelemetry.Instance.Reputation = 100f;
             Debug.Log("[MODE] Configured Sandbox Mode.");
         }
-        else if (CurrentMode == GameMode.Campaign && CurrentLevel != null)
+        else if (IsCampaign)
         {
-            if (NetworkTelemetry.Instance != null)
-            {
-                NetworkTelemetry.Instance.Budget = CurrentLevel.StartingBudget;
-                NetworkTelemetry.Instance.Reputation = 100f;
-            }
-
-            // Configure initial traffic generators to match level profile
-            TrafficGeneratorNode[] gens = FindObjectsByType<TrafficGeneratorNode>(FindObjectsSortMode.None);
-            foreach (var gen in gens)
-            {
-                gen.RequestsPerSecond = CurrentLevel.RequestsPerSecond;
-                gen.MaliciousChance = CurrentLevel.MaliciousChance;
-                gen.StaticChance = CurrentLevel.StaticChance;
-                gen.ReadChance = CurrentLevel.ReadChance;
-                gen.WriteChance = CurrentLevel.WriteChance;
-                gen.UploadChance = CurrentLevel.UploadChance;
-                gen.SearchChance = CurrentLevel.SearchChance;
-            }
-
-            HUDManager.Instance?.ShowAlert($"CAMPAIGN: Level {CurrentLevel.LevelNumber} — {CurrentLevel.LevelTitle}");
+            NetworkTelemetry.Instance.Budget = CurrentLevel.StartingBudget;
+            NetworkTelemetry.Instance.Reputation = 100f;
             Debug.Log($"[MODE] Loaded Campaign Level {CurrentLevel.LevelNumber}: {CurrentLevel.LevelTitle}");
         }
+        else
+        {
+            Debug.Log("[MODE] Configured Survival Mode.");
+        }
+    }
+
+    /// <summary>
+    /// Applies the active level's fixed traffic profile to a generator.
+    /// Returns false when not in a campaign level (caller applies wave scaling instead).
+    /// </summary>
+    public bool ApplyLevelProfile(TrafficGeneratorNode gen)
+    {
+        if (!IsCampaign || gen == null) return false;
+
+        CampaignLevel l = CurrentLevel;
+        gen.ApplyProfile(l.RequestsPerSecond, l.StaticChance, l.ReadChance, l.WriteChance,
+                         l.UploadChance, l.SearchChance, l.MaliciousChance, l.InferenceChance);
+        return true;
     }
 
     private void Update()
     {
-        if (CurrentMode != GameMode.Campaign || CurrentLevel == null || IsLevelCompleted) return;
-        if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver) return;
+        if (!IsCampaign || IsLevelCompleted) return;
+
+        NetworkTelemetry telemetry = NetworkTelemetry.Instance;
+        if (telemetry == null || telemetry.IsGameOver) return; // Not in the game scene, or already lost
+
+        // The clock starts once traffic is flowing.
+        if (WaveManager.Instance != null && !WaveManager.Instance.TrafficEnabled) return;
 
         LevelElapsedTime += Time.deltaTime;
 
-        // Check fail condition: breaches
         if (Breaches > CurrentLevel.MaxAllowedBreaches)
         {
-            NetworkTelemetry.Instance?.TriggerGameOver($"LEVEL FAILED: Security breach threshold ({CurrentLevel.MaxAllowedBreaches}) exceeded!");
+            telemetry.TriggerGameOver($"LEVEL FAILED: More than {CurrentLevel.MaxAllowedBreaches} security breaches. Filter attacks before they reach your servers.");
             return;
         }
 
-        // Check fail condition: time limit
         if (CurrentLevel.TimeLimitSeconds > 0 && LevelElapsedTime >= CurrentLevel.TimeLimitSeconds)
         {
-            NetworkTelemetry.Instance?.TriggerGameOver($"LEVEL FAILED: Service Level deadline ({CurrentLevel.TimeLimitSeconds:F0}s) expired!");
+            telemetry.TriggerGameOver($"LEVEL FAILED: The {CurrentLevel.TimeLimitSeconds:F0}s service deadline expired.");
             return;
         }
 
-        // Check win objectives
-        bool reqsMet = SuccessfulRequests >= CurrentLevel.TargetSuccessfulRequests;
-        bool blocksMet = CurrentLevel.TargetBlockedAttacks == 0 || BlockedAttacks >= CurrentLevel.TargetBlockedAttacks;
-        bool goodputMet = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.GoodputPercentage >= CurrentLevel.TargetGoodputPercentage;
-
-        if (reqsMet && blocksMet && goodputMet)
+        if (AreObjectivesMet(telemetry))
         {
             CompleteLevel();
         }
     }
 
-    public void RegisterSuccess()
+    public bool AreObjectivesMet(NetworkTelemetry telemetry)
     {
-        SuccessfulRequests++;
+        if (!IsCampaign) return false;
+        bool reqsMet = SuccessfulRequests >= CurrentLevel.TargetSuccessfulRequests;
+        bool blocksMet = CurrentLevel.TargetBlockedAttacks == 0 || BlockedAttacks >= CurrentLevel.TargetBlockedAttacks;
+        bool goodputMet = telemetry == null || telemetry.GoodputPercentage >= CurrentLevel.TargetGoodputPercentage;
+        bool budgetMet = CurrentLevel.TargetBudget <= 0f || telemetry == null || telemetry.Budget >= CurrentLevel.TargetBudget;
+        return reqsMet && blocksMet && goodputMet && budgetMet;
     }
 
-    public void RegisterBlock()
-    {
-        BlockedAttacks++;
-    }
-
-    public void RegisterBreach()
-    {
-        Breaches++;
-    }
+    public void RegisterSuccess() { SuccessfulRequests++; }
+    public void RegisterBlock() { BlockedAttacks++; }
+    public void RegisterBreach() { Breaches++; }
 
     private void CompleteLevel()
     {
         IsLevelCompleted = true;
 
-        // Calculate star rating (1 to 3 stars)
-        int stars = 1;
         float goodput = NetworkTelemetry.Instance != null ? NetworkTelemetry.Instance.GoodputPercentage : 100f;
-        if (goodput >= 95f && Breaches == 0)
-        {
-            stars = 3;
-        }
-        else if (goodput >= 85f && Breaches <= 1)
-        {
-            stars = 2;
-        }
+        int stars = CalculateStars(goodput, Breaches);
 
-        // Save progress persistently
-        int prevStars = PlayerPrefs.GetInt($"Level_{CurrentLevel.LevelNumber}_Stars", 0);
+        int prevStars = GetLevelStars(CurrentLevel.LevelNumber);
         if (stars > prevStars)
         {
-            PlayerPrefs.SetInt($"Level_{CurrentLevel.LevelNumber}_Stars", stars);
+            PlayerPrefs.SetInt(StarsKey(CurrentLevel.LevelNumber), stars);
             PlayerPrefs.Save();
         }
 
-        Debug.Log($"[VICTORY] Completed Level {CurrentLevel.LevelNumber} with {stars} Stars!");
+        Debug.Log($"[VICTORY] Completed Level {CurrentLevel.LevelNumber} with {stars} stars.");
         HUDManager.Instance?.ShowVictoryModal(CurrentLevel.LevelTitle, stars, SuccessfulRequests, goodput, LevelElapsedTime);
+    }
+
+    public static int CalculateStars(float goodput, int breaches)
+    {
+        if (goodput >= 95f && breaches == 0) return 3;
+        if (goodput >= 85f && breaches <= 1) return 2;
+        return 1;
     }
 
     // ─── Mode & Level Launchers ───────────────────────
 
     public void StartLevel(int levelIndex)
     {
-        if (levelIndex >= 0 && levelIndex < Levels.Count)
-        {
-            Time.timeScale = 1f;
-            ActiveLevelIndex = levelIndex;
-            CurrentLevel = Levels[levelIndex];
-            CurrentMode = GameMode.Campaign;
-            SceneManager.LoadScene("SampleScene");
-        }
+        if (levelIndex < 0 || levelIndex >= Levels.Count) return;
+
+        Time.timeScale = 1f;
+        ActiveLevelIndex = levelIndex;
+        CurrentLevel = Levels[levelIndex];
+        CurrentMode = GameMode.Campaign;
+        SceneManager.LoadScene(GameSceneName);
     }
 
     public void StartNextLevel()
     {
-        if (ActiveLevelIndex + 1 < Levels.Count)
-        {
-            StartLevel(ActiveLevelIndex + 1);
-        }
-        else
-        {
-            ReturnToMainMenu();
-        }
+        if (HasNextLevel) StartLevel(ActiveLevelIndex + 1);
+        else ReturnToMainMenu();
     }
 
     public void RestartCurrentLevel()
     {
         Time.timeScale = 1f;
-        StartLevel(ActiveLevelIndex);
+        if (IsCampaign) StartLevel(ActiveLevelIndex);
+        else SceneManager.LoadScene(GameSceneName);
     }
 
     public void StartSurvivalMode()
@@ -217,7 +211,7 @@ public class CampaignManager : MonoBehaviour
         Time.timeScale = 1f;
         CurrentMode = GameMode.Survival;
         CurrentLevel = null;
-        SceneManager.LoadScene("SampleScene");
+        SceneManager.LoadScene(GameSceneName);
     }
 
     public void StartSandboxMode()
@@ -225,18 +219,39 @@ public class CampaignManager : MonoBehaviour
         Time.timeScale = 1f;
         CurrentMode = GameMode.Sandbox;
         CurrentLevel = null;
-        SceneManager.LoadScene("SampleScene");
+        SceneManager.LoadScene(GameSceneName);
     }
 
     public void ReturnToMainMenu()
     {
         Time.timeScale = 1f;
-        SceneManager.LoadScene("MainMenu");
+        SceneManager.LoadScene(MenuSceneName);
     }
+
+    private static string StarsKey(int levelNumber) => $"Level_{levelNumber}_Stars";
 
     public int GetLevelStars(int levelNumber)
     {
-        return PlayerPrefs.GetInt($"Level_{levelNumber}_Stars", 0);
+        return PlayerPrefs.GetInt(StarsKey(levelNumber), 0);
+    }
+
+    /// <summary>Level 1 is always open; each later level unlocks once the previous one is cleared.</summary>
+    public bool IsLevelUnlocked(int levelIndex)
+    {
+        if (levelIndex <= 0) return true;
+        if (levelIndex >= Levels.Count) return false;
+        CampaignLevel previous = Levels[levelIndex - 1];
+        return previous != null && GetLevelStars(previous.LevelNumber) > 0;
+    }
+
+    public int TotalStars
+    {
+        get
+        {
+            int total = 0;
+            foreach (var l in Levels) if (l != null) total += GetLevelStars(l.LevelNumber);
+            return total;
+        }
     }
 
     /// <summary>
@@ -244,7 +259,7 @@ public class CampaignManager : MonoBehaviour
     /// </summary>
     public bool IsNodeAllowed(int index)
     {
-        if (CurrentMode != GameMode.Campaign || CurrentLevel == null) return true;
+        if (!IsCampaign) return true;
         if (CurrentLevel.AllowedNodeIndices == null || CurrentLevel.AllowedNodeIndices.Length == 0) return true;
 
         for (int i = 0; i < CurrentLevel.AllowedNodeIndices.Length; i++)

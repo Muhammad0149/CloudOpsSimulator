@@ -1,37 +1,41 @@
 using UnityEngine;
 
+/// <summary>
+/// Redis-style in-memory cache. Serves most READ queries directly;
+/// misses, writes and everything else pass through to the database.
+/// </summary>
 public class CacheNode : BaseNode
 {
     protected override string DefaultNodeName => "Cache";
-    protected override Color DefaultNodeColor => Color.magenta;
+    protected override Color DefaultNodeColor => new Color(0.91f, 0.47f, 0.98f);
 
     protected override float DefaultPurchaseCost => 200f;
     protected override float DefaultBaseUpkeep => 15f;
 
+    public override NodeCategory Category => NodeCategory.Data;
+    public override string Description => "In-memory cache: answers 80% of READ queries. Misses and writes pass through to the database.";
+
     [Header("Cache Settings")]
     [Range(0f, 1f)]
-    public float CacheHitRate = 0.80f; // 80% of READ traffic is served from cache
+    public float CacheHitRate = 0.80f;
 
-    // We do not override ReceiveRequest, so all traffic enters the queue.
+    public override bool Serves(RequestType type) => type == RequestType.Read;
+
+    protected override void Awake()
+    {
+        base.Awake();
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 25;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 10f;
+    }
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        if (req.Type == RequestType.Read)
+        if (req.Type == RequestType.Read && Random.value < CacheHitRate)
         {
-            if (Random.value < CacheHitRate)
-            {
-                // Cache HIT! Successfully terminate the request here.
-                Debug.Log($"[SUCCESS] Request {req.Id} (Cache Hit) completed at {NodeName}.");
-                NetworkTelemetry.Instance?.RegisterSuccess(req.Type);
-                return;
-            }
-            else
-            {
-                Debug.Log($"[CACHE MISS] {req.Id} forwarding downstream.");
-            }
+            CompleteRequest(req, 1f, "HIT");
+            return;
         }
 
-        // Cache misses and non-read traffic pass through to downstream
-        ForwardRequest(req);
+        base.OnRequestProcessed(req);
     }
 }

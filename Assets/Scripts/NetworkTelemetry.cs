@@ -1,6 +1,9 @@
-using System.Collections.Generic;
 using UnityEngine;
 
+/// <summary>
+/// Economy engine and live metrics: budget, reputation, throughput, goodput,
+/// drops, breaches, cash-flow and defeat conditions.
+/// </summary>
 public class NetworkTelemetry : MonoBehaviour
 {
     public static NetworkTelemetry Instance;
@@ -13,6 +16,7 @@ public class NetworkTelemetry : MonoBehaviour
     [Header("Reputation Settings")]
     public float Reputation = 100f;
     public float ReputationDropPenalty = 0.5f;
+    public float ReputationThrottlePenalty = 0.1f;
     public float ReputationBreachPenalty = 5f;
     public float ReputationRegenPerSecond = 0.5f;
 
@@ -20,6 +24,8 @@ public class NetworkTelemetry : MonoBehaviour
     public int TotalRequestsGenerated = 0;
     public int TotalRequestsSuccessful = 0;
     public int TotalRequestsDropped = 0;
+    public int TotalRequestsThrottled = 0;
+    public int TotalRequestsParked = 0;
     public int TotalBreaches = 0;
     public int TotalBlocked = 0;
     public float CurrentRPS = 0f;
@@ -31,6 +37,22 @@ public class NetworkTelemetry : MonoBehaviour
     public float SessionTime { get; private set; } = 0f;
     public float PeakRPS { get; private set; } = 0f;
     public float TotalRevenueEarned { get; private set; } = 0f;
+    public float TotalUpkeepPaid { get; private set; } = 0f;
+
+    /// <summary>Human-readable reason of the most recent drop (for the HUD advisor).</summary>
+    public string LastDropReason { get; private set; } = "";
+    public float LastDropTime { get; private set; } = -100f;
+
+    /// <summary>Name of the node that was most recently breached.</summary>
+    public string LastBreachedNode { get; private set; } = "";
+
+    // Cash-flow tracking (rolling 60s window)
+    private readonly float[] _revenueBuckets = new float[60];
+    private float _revenueThisSecond = 0f;
+    private int _revenueBucketIndex = 0;
+    public float RevenuePerMinute { get; private set; } = 0f;
+    public float UpkeepPerMinute { get; private set; } = 0f;
+    public float NetIncomePerMinute => RevenuePerMinute - UpkeepPerMinute;
 
     private int _requestsThisSecond = 0;
     private float _rpsTimer = 0f;
@@ -42,11 +64,20 @@ public class NetworkTelemetry : MonoBehaviour
 
     // Speed control
     public float CurrentSpeedMultiplier { get; private set; } = 1f;
+    public bool IsPaused => Time.timeScale <= 0f && !IsGameOver;
+    private float _cachedSpeed = 1f;
+
+    public bool IsSandbox => CampaignManager.Instance != null && CampaignManager.Instance.CurrentMode == GameMode.Sandbox;
 
     private void Awake()
     {
         Instance = this;
         Time.timeScale = 1f; // Ensure time flows when reloading after Game Over
+    }
+
+    private void Start()
+    {
+        RecalculateUpkeep();
     }
 
     private void Update()
@@ -58,59 +89,84 @@ public class NetworkTelemetry : MonoBehaviour
         _rpsTimer += Time.deltaTime;
         if (_rpsTimer >= 1.0f)
         {
+            _rpsTimer -= 1.0f;
+
             CurrentRPS = _requestsThisSecond;
             if (CurrentRPS > PeakRPS) PeakRPS = CurrentRPS;
             _requestsThisSecond = 0;
-            _rpsTimer = 0f;
 
-            // Record for sparkline
             RpsHistory[_rpsHistoryIndex] = CurrentRPS;
             _rpsHistoryIndex = (_rpsHistoryIndex + 1) % RpsHistory.Length;
 
+            _revenueBuckets[_revenueBucketIndex] = _revenueThisSecond;
+            _revenueBucketIndex = (_revenueBucketIndex + 1) % _revenueBuckets.Length;
+            _revenueThisSecond = 0f;
+
+            float sum = 0f;
+            for (int i = 0; i < _revenueBuckets.Length; i++) sum += _revenueBuckets[i];
+            float window = Mathf.Clamp(SessionTime, 1f, 60f);
+            RevenuePerMinute = sum * (60f / window);
+
+            RecalculateUpkeep();
             CalculateGoodput();
         }
 
         _upkeepTimer += Time.deltaTime;
         if (_upkeepTimer >= NodeUpkeepInterval)
         {
-            _upkeepTimer = 0f;
+            _upkeepTimer -= NodeUpkeepInterval;
             DeductNodeUpkeep();
         }
 
         ApplyReputationDelta(ReputationRegenPerSecond * Time.deltaTime);
 
-        // Sandbox mode suppresses defeat conditions
-        if (CampaignManager.Instance != null && CampaignManager.Instance.CurrentMode == GameMode.Sandbox)
+        // Sandbox mode: infinite capital and no defeat.
+        if (IsSandbox)
         {
+            if (Budget < 50000f) Budget = 99999f;
             return;
         }
 
-        // Check Defeat Conditions
         if (Budget <= BankruptcyThreshold)
         {
-            TriggerGameOver("BANKRUPTCY: Operating capital dropped below -$1,000 threshold.");
+            TriggerGameOver($"BANKRUPTCY: Operating capital fell below -${Mathf.Abs(BankruptcyThreshold):N0}.");
         }
         else if (Reputation <= 0f)
         {
-            TriggerGameOver("SLA COLLAPSE: Reputation dropped to 0%. Service level agreement failed.");
+            TriggerGameOver("SLA COLLAPSE: Customer reputation reached 0%. Too many requests were dropped or breached.");
         }
     }
+
+    // ─── Money ───────────────────────────────────────
 
     public void DeductCost(float amount)
     {
         Budget -= amount;
     }
 
+    /// <summary>Income from operations (counts towards revenue stats).</summary>
     public void AddRevenue(float amount)
     {
         Budget += amount;
         TotalRevenueEarned += amount;
+        _revenueThisSecond += amount;
     }
+
+    /// <summary>Money returned from selling/undoing (does NOT count as revenue).</summary>
+    public void Refund(float amount)
+    {
+        Budget += amount;
+    }
+
+    public bool CanAfford(float amount) => Budget >= amount;
+
+    // ─── Events ──────────────────────────────────────
 
     public void TriggerGameOver(string reason)
     {
         if (IsGameOver) return;
         IsGameOver = true;
+        CalculateGoodput();
         Debug.LogWarning($"[GAME OVER] {reason}");
         Time.timeScale = 0f; // Freeze simulation loop
         HUDManager.Instance?.ShowGameOverModal(reason, SessionTime, TotalRequestsSuccessful, GoodputPercentage, PeakRPS, TotalRevenueEarned);
@@ -122,26 +178,44 @@ public class NetworkTelemetry : MonoBehaviour
         _requestsThisSecond++;
     }
 
-    public void RegisterSuccess(RequestType type = RequestType.Static)
+    /// <summary>Registers a completed request and pays its reward. Returns the amount earned.</summary>
+    public float RegisterSuccess(RequestType type = RequestType.Static, float rewardMultiplier = 1f)
     {
         TotalRequestsSuccessful++;
-        float reward = RequestTypeInfo.GetReward(type);
-        Budget += reward;
-        TotalRevenueEarned += reward;
+        float reward = RequestTypeInfo.GetReward(type) * rewardMultiplier;
+        AddRevenue(reward);
         CampaignManager.Instance?.RegisterSuccess();
+        return reward;
     }
 
-    public void RegisterDrop()
+    public void RegisterDrop(RequestType type = RequestType.Static, string reason = "")
     {
         TotalRequestsDropped++;
         ApplyReputationDelta(-ReputationDropPenalty);
+        if (!string.IsNullOrEmpty(reason))
+        {
+            LastDropReason = reason;
+            LastDropTime = Time.time;
+        }
     }
 
-    public void RegisterBreach()
+    public void RegisterThrottled()
+    {
+        TotalRequestsThrottled++;
+        ApplyReputationDelta(-ReputationThrottlePenalty);
+    }
+
+    public void RegisterParked()
+    {
+        TotalRequestsParked++;
+    }
+
+    public void RegisterBreach(BaseNode node = null)
     {
         TotalBreaches++;
         Budget -= BreachPenalty;
         ApplyReputationDelta(-ReputationBreachPenalty);
+        if (node != null) LastBreachedNode = node.NodeName;
         CampaignManager.Instance?.RegisterBreach();
     }
 
@@ -160,27 +234,32 @@ public class NetworkTelemetry : MonoBehaviour
 
     private void CalculateGoodput()
     {
-        int totalProcessed = TotalRequestsSuccessful + TotalRequestsDropped + TotalBreaches;
-        if (totalProcessed > 0)
+        int totalFinished = TotalRequestsSuccessful + TotalRequestsDropped + TotalBreaches + TotalRequestsThrottled;
+        GoodputPercentage = totalFinished > 0
+            ? ((float)TotalRequestsSuccessful / totalFinished) * 100f
+            : 100f;
+    }
+
+    private void RecalculateUpkeep()
+    {
+        float total = 0f;
+        var nodes = BaseNode.AllNodes;
+        for (int i = 0; i < nodes.Count; i++)
         {
-            GoodputPercentage = ((float)TotalRequestsSuccessful / totalProcessed) * 100f;
+            if (nodes[i] != null) total += nodes[i].GetCurrentUpkeepPerMinute();
         }
-        else
-        {
-            GoodputPercentage = 100f;
-        }
+        UpkeepPerMinute = total;
     }
 
     private void DeductNodeUpkeep()
     {
-        BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
-        float intervalFractionOfMinute = NodeUpkeepInterval / 60f;
-        float totalUpkeep = 0f;
-        foreach (var node in allNodes)
-        {
-            totalUpkeep += node.GetCurrentUpkeepPerMinute() * intervalFractionOfMinute;
-        }
-        Budget -= totalUpkeep;
+        // No bills during the preparation phase: nothing can earn money yet.
+        if (WaveManager.Instance != null && !WaveManager.Instance.TrafficEnabled) return;
+
+        RecalculateUpkeep();
+        float amount = UpkeepPerMinute * (NodeUpkeepInterval / 60f);
+        Budget -= amount;
+        TotalUpkeepPaid += amount;
     }
 
     // ─── Speed Control ───────────────────────────────
@@ -190,24 +269,30 @@ public class NetworkTelemetry : MonoBehaviour
     /// <summary>Sets the simulation speed multiplier (0 = paused, 1 = normal, 2 = fast, etc.).</summary>
     public void SetSpeed(float multiplier)
     {
-        CurrentSpeedMultiplier = multiplier;
+        if (IsGameOver) return;
+        if (multiplier > 0f) CurrentSpeedMultiplier = multiplier;
         Time.timeScale = multiplier;
     }
 
-    /// <summary>Toggles between paused and the last active speed.</summary>
-    public void TogglePause()
+    /// <summary>Pauses or resumes while remembering the chosen speed.</summary>
+    public void SetPaused(bool paused)
     {
-        if (Time.timeScale > 0f)
+        if (IsGameOver) return;
+        if (paused && Time.timeScale > 0f)
         {
             _cachedSpeed = CurrentSpeedMultiplier;
-            SetSpeed(0f);
+            Time.timeScale = 0f;
         }
-        else
+        else if (!paused && Time.timeScale <= 0f)
         {
             SetSpeed(_cachedSpeed > 0f ? _cachedSpeed : 1f);
         }
     }
-    private float _cachedSpeed = 1f;
+
+    public void TogglePause()
+    {
+        SetPaused(Time.timeScale > 0f);
+    }
 
     public void CycleSpeedUp()
     {
@@ -217,7 +302,7 @@ public class NetworkTelemetry : MonoBehaviour
             if (current < SpeedSteps[i + 1] - 0.01f)
             {
                 if (Time.timeScale > 0f) SetSpeed(SpeedSteps[i + 1]);
-                else _cachedSpeed = SpeedSteps[i + 1];
+                else _cachedSpeed = CurrentSpeedMultiplier = SpeedSteps[i + 1];
                 return;
             }
         }
@@ -231,7 +316,7 @@ public class NetworkTelemetry : MonoBehaviour
             if (current > SpeedSteps[i - 1] + 0.01f)
             {
                 if (Time.timeScale > 0f) SetSpeed(SpeedSteps[i - 1]);
-                else _cachedSpeed = SpeedSteps[i - 1];
+                else _cachedSpeed = CurrentSpeedMultiplier = SpeedSteps[i - 1];
                 return;
             }
         }

@@ -1,10 +1,13 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.SceneManagement;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using TMPro;
 
 public enum HudStatType { Budget, RPS, Goodput, Reputation, Drops, Breaches }
+
+public enum AlertType { Info, Success, Warning, Danger }
 
 [System.Serializable]
 public class HudStatEntry
@@ -13,7 +16,13 @@ public class HudStatEntry
     public HudStatType Type;
 }
 
-public class HUDManager : MonoBehaviour
+/// <summary>
+/// Builds and drives the in-game HUD: top status bar, phase/wave card, campaign
+/// objectives, traffic sparkline + legend, alert toasts, node inspector and the
+/// build dock. Modal screens (pause, help, briefing, game over, victory) live in
+/// HUDManager.Overlays.cs. Everything is created procedurally on Start.
+/// </summary>
+public partial class HUDManager : MonoBehaviour
 {
     [Header("Setup")]
     public RectTransform HudContainer;
@@ -21,6 +30,8 @@ public class HUDManager : MonoBehaviour
 
     [Header("Layout")]
     public float Spacing = 20f;
+    [Tooltip("UI is authored for this resolution and scaled to fit the screen.")]
+    public Vector2 ReferenceResolution = new Vector2(1920f, 1080f);
 
     [Header("Optional Elements")]
     public TMP_Text TitleText;
@@ -38,1640 +49,1196 @@ public class HUDManager : MonoBehaviour
         new HudStatEntry { Label = "BREACHES", Type = HudStatType.Breaches },
     };
 
-    private const string LabelColor = "#94A3B8";     // Slate 400
-    private const string ValueDimColor = "#64748B";  // Slate 500
-    private const string GoodColor = "#10B981";      // Emerald 500
-    private const string WarnColor = "#F59E0B";      // Amber 500
-    private const string BadColor = "#EF4444";       // Rose 500
-    private const string RpsColor = "#38BDF8";       // Sky 400
-    private const string DropsColor = "#FB923C";     // Orange 400
-    private const string RepColor = "#06B6D4";       // Cyan 500
-
     public static HUDManager Instance { get; private set; }
 
-    private readonly List<TMP_Text> _instances = new List<TMP_Text>();
-    private readonly List<UnityEngine.UI.Image> _dockSlotImages = new List<UnityEngine.UI.Image>();
-    private UnityEngine.UI.ScrollRect _dockScrollRect;
+    /// <summary>The screen-space canvas the HUD is built on (for menus and popups).</summary>
+    public Canvas OverlayCanvas { get; private set; }
 
-    // Alert Toast
-    private GameObject _alertObj;
-    private TMP_Text _alertText;
-    private float _alertTimer = 0f;
+    private const float TopBarHeight = 60f;
+    private const float DockHeight = 118f;
 
-    // Node Inspector Panel
+    // Node catalog shown in the dock (index = NodePlacementManager index)
+    private static readonly (string key, string name, string hex, string icon)[] Catalog =
+    {
+        ("1", "Generator",     "#FACC15", "GEN"),
+        ("2", "Load Balancer", "#38BDF8", "LB"),
+        ("3", "Compute",       "#4ADE80", "CPU"),
+        ("4", "Firewall",      "#F87171", "FW"),
+        ("5", "CDN",           "#22D3EE", "CDN"),
+        ("6", "Storage",       "#CBD5E1", "S3"),
+        ("7", "Database",      "#FB923C", "DB"),
+        ("8", "Cache",         "#E879F9", "MEM"),
+        ("9", "Msg Queue",     "#818CF8", "MQ"),
+        ("0", "GPU Cluster",   "#F472B6", "GPU"),
+        ("Y", "Search",        "#2DD4BF", "IDX"),
+        ("U", "Identity",      "#FBBF24", "IDP"),
+        ("I", "API Gateway",   "#C084FC", "API"),
+        ("O", "Serverless",    "#A3E635", "FN"),
+        ("P", "Dead-Letter",   "#EF4444", "DLQ"),
+        ("J", "Pub/Sub",       "#60A5FA", "PUB"),
+        ("K", "Read Replica",  "#F59E0B", "REP"),
+    };
+
+    private static readonly string[] FallbackDescriptions =
+    {
+        "Internet clients. Emits a mix of request types.",
+        "Spreads traffic round-robin across servers.",
+        "Application server for dynamic requests.",
+        "Filters attacks at the edge.",
+        "Edge cache for STATIC requests.",
+        "Object storage for STATIC and UPLOAD requests.",
+        "Primary data store for READ, WRITE and SEARCH.",
+        "In-memory cache for READ queries.",
+        "Async buffer that absorbs spikes.",
+        "AI accelerator for INFERENCE requests.",
+        "Fast SEARCH index.",
+        "Authentication gate that rejects attacks.",
+        "Rate-limits ingress traffic.",
+        "Pay-per-use compute.",
+        "Catches requests that would be dropped.",
+        "Copies each message to every subscriber.",
+        "Read-only database copy."
+    };
+
+    // ─── Top bar ─────────────────────────────────────
+    private readonly List<TextMeshProUGUI> _statTexts = new List<TextMeshProUGUI>();
+    private GameObject _topRightGroup;
+    private TextMeshProUGUI _speedText;
+    private TextMeshProUGUI _pauseBtnText;
+
+    // ─── Phase / Wave card ───────────────────────────
+    private GameObject _phaseCard;
+    private TextMeshProUGUI _phaseTitle;
+    private TextMeshProUGUI _phaseSub;
+    private Image _phaseBarFill;
+    private Button _startNowBtn;
+
+    // ─── Objectives ──────────────────────────────────
+    private GameObject _objectiveCard;
+    private TextMeshProUGUI _objectiveText;
+
+    // ─── Traffic card ────────────────────────────────
+    private GameObject _trafficCard;
+    private TextMeshProUGUI _trafficHeader;
+    private Image[] _sparkBars;
+    private const int SparkBarCount = 60;
+    private const float SparkHeight = 44f;
+
+    // ─── Alerts ──────────────────────────────────────
+    private RectTransform _alertStack;
+    private class Toast
+    {
+        public GameObject Obj;
+        public CanvasGroup Group;
+        public TextMeshProUGUI Text;
+        public string Message;
+        public int Count;
+        public float Life;
+    }
+    private readonly List<Toast> _toasts = new List<Toast>();
+    private const int MaxToasts = 4;
+    private const float ToastLife = 3.6f;
+
+    // ─── Inspector ───────────────────────────────────
     private GameObject _inspectorPanel;
-    private TMP_Text _inspectorTitleText;
-    private TMP_Text _inspectorDetailsText;
-    private Button _inspectorUpgradeBtn;
-    private TMP_Text _inspectorUpgradeBtnText;
-    private Button _inspectorSellBtn;
-    private TMP_Text _inspectorSellBtnText;
+    private TextMeshProUGUI _inspTitle;
+    private TextMeshProUGUI _inspDesc;
+    private Image _inspQueueFill;
+    private TextMeshProUGUI _inspQueueText;
+    private TextMeshProUGUI _inspStats;
+    private Button _inspUpgradeBtn;
+    private Button _inspDisconnectBtn;
+    private Button _inspSellBtn;
     private BaseNode _inspectedNode;
 
-    // Speed Controls
-    private GameObject _speedControlsObj;
-    private TMP_Text _speedText;
-    private TMP_Text _pauseBtnText;
+    // ─── Dock ────────────────────────────────────────
+    private GameObject _dockRoot;
+    private ScrollRect _dockScroll;
+    private class DockSlot
+    {
+        public int Index;
+        public Image Background;
+        public Button Button;
+        public TextMeshProUGUI Text;
+        public Image Accent;
+        public bool Allowed;
+        public float Cost;
+        public bool LastAffordable = true;
+    }
+    private readonly List<DockSlot> _dockSlots = new List<DockSlot>();
+    private int _activeDockIndex = -1;
+    private TextMeshProUGUI _coachText;
+    private float _slowTimer;
 
-    // Game Over Modal & UI Overlay Controls
-    private GameObject _gameOverModal;
-    private TMP_Text _gameOverReasonText;
-    private TMP_Text _gameOverStatsText;
-    private GameObject _dockLabelObj;
-    private GameObject _dockContainerObj;
-    private GameObject _controlsHintObj;
-    private GameObject _topMenuBtnObj;
+    private static readonly Color SlotColor = new Color(0.065f, 0.095f, 0.165f, 0.95f);
+    private static readonly Color SlotActiveColor = new Color(0.10f, 0.30f, 0.52f, 1f);
+    private static readonly Color SlotLockedColor = new Color(0.03f, 0.04f, 0.07f, 0.75f);
 
-    // Wave indicator
-    private GameObject _waveIndicatorObj;
-    private TMP_Text _waveIndicatorText;
-
-    // Sparkline (RPS history)
-    private GameObject _sparklineObj;
-    private Image[] _sparklineBars;
-    private const int SparklineBarCount = 60;
-
-    // Campaign & Victory Modals
-    private GameObject _objectiveTrackerObj;
-    private TMP_Text _objectiveTrackerText;
-    private GameObject _victoryModal;
-    private TMP_Text _victoryTitleText;
-    private TMP_Text _victoryStarsText;
-    private TMP_Text _victoryStatsText;
+    // ─────────────────────────────────────────────────
+    //  Lifecycle
+    // ─────────────────────────────────────────────────
 
     private void Awake()
     {
         Instance = this;
+        OverlayCanvas = GetComponentInParent<Canvas>();
+        if (OverlayCanvas != null) OverlayCanvas = OverlayCanvas.rootCanvas;
+        ConfigureCanvasScaler();
+    }
+
+    /// <summary>
+    /// The scene canvas used constant pixel size, so the HUD was tiny on 4K and
+    /// overflowed on small windows. Scale with the screen instead.
+    /// </summary>
+    private void ConfigureCanvasScaler()
+    {
+        if (OverlayCanvas == null) return;
+        CanvasScaler scaler = OverlayCanvas.GetComponent<CanvasScaler>();
+        if (scaler == null) scaler = OverlayCanvas.gameObject.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = ReferenceResolution;
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+        scaler.matchWidthOrHeight = 0.5f;
     }
 
     private void Start()
     {
-        // Ensure an EventSystem exists in the scene so uGUI buttons receive clicks with the New Input System
-        if (UnityEngine.EventSystems.EventSystem.current == null)
+        // uGUI needs an EventSystem with the Input System module to receive clicks.
+        if (EventSystem.current == null)
         {
-            GameObject esObj = new GameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem), typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule));
-            Debug.Log("[HUDManager] Created runtime EventSystem with InputSystemUIInputModule.");
+            new GameObject("EventSystem", typeof(EventSystem), typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule));
+            Debug.Log("[HUD] Created runtime EventSystem with InputSystemUIInputModule.");
         }
 
-        if (HudContainer == null || StatTextTemplate == null)
+        if (OverlayCanvas == null)
         {
-            Debug.LogWarning("HUDManager is missing HudContainer or StatTextTemplate.");
+            Debug.LogWarning("[HUD] HUDManager must be placed on (or under) a screen-space Canvas.");
             return;
         }
 
-        CreateHeaderBrand();
+        if (StatTextTemplate != null) StatTextTemplate.gameObject.SetActive(false);
 
-        foreach (var stat in Stats)
-        {
-            TMP_Text instance = Instantiate(StatTextTemplate, HudContainer);
-            instance.gameObject.SetActive(true);
-            instance.gameObject.name = $"Stat_{stat.Type}";
-            instance.richText = true;
-            instance.textWrappingMode = TextWrappingModes.NoWrap;
-            instance.overflowMode = TextOverflowModes.Overflow;
-            instance.fontSize = 15f;
+        Transform root = OverlayCanvas.transform;
+        CreateTopBar();
+        CreatePhaseCard(root);
+        CreateObjectiveCard(root);
+        CreateTrafficCard(root);
+        CreateAlertStack(root);
+        CreateNodeInspector(root);
+        CreateBuildDock(root);
+        CreateOverlays(root);
 
-            RectTransform rt = instance.rectTransform;
-            rt.anchorMin = new Vector2(0f, 0.5f);
-            rt.anchorMax = new Vector2(0f, 0.5f);
-            rt.pivot = new Vector2(0f, 0.5f);
-
-            _instances.Add(instance);
-        }
-
-        Canvas canvas = GetComponentInParent<Canvas>();
-        if (canvas != null)
-        {
-            CreateBottomDock(canvas);
-            CreateAlertToast(canvas);
-            CreateNodeInspector(canvas);
-            CreateGameOverModal(canvas);
-            CreateVictoryModal(canvas);
-            CreateSpeedIndicator(canvas);
-            CreateWaveIndicator(canvas);
-            CreateSparkline(canvas);
-            CreateObjectiveTracker(canvas);
-            CreateTopMenuButton(canvas);
-        }
+        // Keep the tooltip above everything else.
+        if (TooltipManager.Instance != null && TooltipManager.Instance.TooltipPanel != null)
+            TooltipManager.Instance.TooltipPanel.transform.SetAsLastSibling();
 
         SetupEnvironment();
-    }
-
-    private void CreateHeaderBrand()
-    {
-        GameObject brandObj = new GameObject("BrandTitle", typeof(RectTransform));
-        brandObj.transform.SetParent(HudContainer, false);
-        RectTransform rt = brandObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 0.5f);
-        rt.anchorMax = new Vector2(0f, 0.5f);
-        rt.pivot = new Vector2(0f, 0.5f);
-        rt.anchoredPosition = new Vector2(20f, 0f);
-        rt.sizeDelta = new Vector2(250f, 40f);
-
-        TMP_Text title = Instantiate(StatTextTemplate, brandObj.transform);
-        title.gameObject.SetActive(true);
-        title.fontSize = 17f;
-        title.alignment = TextAlignmentOptions.MidlineLeft;
-        title.text = "<color=#00E5FF><b>CLOUDOPS DEFENDER</b></color>  <color=#39FF14><size=80%>● LIVE</size></color>";
-        RectTransform trt = title.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-    }
-
-    private void CreateBottomDock(Canvas canvas)
-    {
-        // --- "BUILD" label above the dock ---
-        _dockLabelObj = new GameObject("DockLabel", typeof(RectTransform));
-        _dockLabelObj.transform.SetParent(canvas.transform, false);
-        RectTransform dlRt = _dockLabelObj.GetComponent<RectTransform>();
-        dlRt.anchorMin = new Vector2(0.5f, 0f);
-        dlRt.anchorMax = new Vector2(0.5f, 0f);
-        dlRt.pivot = new Vector2(0.5f, 0f);
-        dlRt.anchoredPosition = new Vector2(0f, 142f);
-        dlRt.sizeDelta = new Vector2(500f, 32f);
-
-        TMP_Text dockLabel = Instantiate(StatTextTemplate, _dockLabelObj.transform);
-        dockLabel.gameObject.SetActive(true);
-        dockLabel.fontSize = 15f;
-        dockLabel.alignment = TextAlignmentOptions.Center;
-        dockLabel.text = "<color=#475569>▬▬▬▬</color>  <color=#00E5FF><b>DEPLOY INFRASTRUCTURE SERVICES</b></color> <color=#64748B><size=80%>(SCROLL OR ❮ ❯)</size></color>  <color=#475569>▬▬▬▬</color>";
-        RectTransform dlTRt = dockLabel.rectTransform;
-        dlTRt.anchorMin = Vector2.zero;
-        dlTRt.anchorMax = Vector2.one;
-        dlTRt.sizeDelta = Vector2.zero;
-        dlTRt.anchoredPosition = Vector2.zero;
-
-        // --- Container for Build Dock ---
-        _dockContainerObj = new GameObject("BuildDockContainer", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        _dockContainerObj.transform.SetParent(canvas.transform, false);
-
-        RectTransform dockContainerRt = _dockContainerObj.GetComponent<RectTransform>();
-        dockContainerRt.anchorMin = new Vector2(0.5f, 0f);
-        dockContainerRt.anchorMax = new Vector2(0.5f, 0f);
-        dockContainerRt.pivot = new Vector2(0.5f, 0f);
-        dockContainerRt.anchoredPosition = new Vector2(0f, 20f);
-        dockContainerRt.sizeDelta = new Vector2(1420f, 114f);
-
-        UnityEngine.UI.Image dockBgImg = _dockContainerObj.GetComponent<UnityEngine.UI.Image>();
-        dockBgImg.color = new Color(0.035f, 0.050f, 0.090f, 0.95f);
-        if (HudContainer != null && HudContainer.TryGetComponent<UnityEngine.UI.Image>(out var headerImg))
-        {
-            dockBgImg.sprite = headerImg.sprite;
-            dockBgImg.type = UnityEngine.UI.Image.Type.Sliced;
-        }
-
-        // --- Left Scroll Arrow Button ---
-        GameObject leftBtnObj = new GameObject("ScrollLeftBtn", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
-        leftBtnObj.transform.SetParent(_dockContainerObj.transform, false);
-        RectTransform lRt = leftBtnObj.GetComponent<RectTransform>();
-        lRt.anchorMin = new Vector2(0f, 0.5f);
-        lRt.anchorMax = new Vector2(0f, 0.5f);
-        lRt.pivot = new Vector2(0f, 0.5f);
-        lRt.anchoredPosition = new Vector2(6f, 0f);
-        lRt.sizeDelta = new Vector2(30f, 96f);
-
-        UnityEngine.UI.Image lImg = leftBtnObj.GetComponent<UnityEngine.UI.Image>();
-        lImg.color = new Color(0.08f, 0.14f, 0.25f, 0.90f);
-        UnityEngine.UI.Button lBtn = leftBtnObj.GetComponent<UnityEngine.UI.Button>();
-        lBtn.onClick.AddListener(() =>
-        {
-            if (_dockScrollRect != null)
-                _dockScrollRect.horizontalNormalizedPosition = Mathf.Clamp01(_dockScrollRect.horizontalNormalizedPosition - 0.20f);
-        });
-
-        TMP_Text lTxt = Instantiate(StatTextTemplate, leftBtnObj.transform);
-        lTxt.gameObject.SetActive(true);
-        lTxt.fontSize = 20f;
-        lTxt.alignment = TextAlignmentOptions.Center;
-        lTxt.text = "<color=#38BDF8>❮</color>";
-        lTxt.rectTransform.anchorMin = Vector2.zero;
-        lTxt.rectTransform.anchorMax = Vector2.one;
-        lTxt.rectTransform.sizeDelta = Vector2.zero;
-        lTxt.rectTransform.anchoredPosition = Vector2.zero;
-
-        // --- Right Scroll Arrow Button ---
-        GameObject rightBtnObj = new GameObject("ScrollRightBtn", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
-        rightBtnObj.transform.SetParent(_dockContainerObj.transform, false);
-        RectTransform rRt = rightBtnObj.GetComponent<RectTransform>();
-        rRt.anchorMin = new Vector2(1f, 0.5f);
-        rRt.anchorMax = new Vector2(1f, 0.5f);
-        rRt.pivot = new Vector2(1f, 0.5f);
-        rRt.anchoredPosition = new Vector2(-6f, 0f);
-        rRt.sizeDelta = new Vector2(30f, 96f);
-
-        UnityEngine.UI.Image rImg = rightBtnObj.GetComponent<UnityEngine.UI.Image>();
-        rImg.color = new Color(0.08f, 0.14f, 0.25f, 0.90f);
-        UnityEngine.UI.Button rBtn = rightBtnObj.GetComponent<UnityEngine.UI.Button>();
-        rBtn.onClick.AddListener(() =>
-        {
-            if (_dockScrollRect != null)
-                _dockScrollRect.horizontalNormalizedPosition = Mathf.Clamp01(_dockScrollRect.horizontalNormalizedPosition + 0.20f);
-        });
-
-        TMP_Text rTxt = Instantiate(StatTextTemplate, rightBtnObj.transform);
-        rTxt.gameObject.SetActive(true);
-        rTxt.fontSize = 20f;
-        rTxt.alignment = TextAlignmentOptions.Center;
-        rTxt.text = "<color=#38BDF8>❯</color>";
-        rTxt.rectTransform.anchorMin = Vector2.zero;
-        rTxt.rectTransform.anchorMax = Vector2.one;
-        rTxt.rectTransform.sizeDelta = Vector2.zero;
-        rTxt.rectTransform.anchoredPosition = Vector2.zero;
-
-        // --- Scroll Viewport ---
-        GameObject viewportObj = new GameObject("DockViewport", typeof(RectTransform), typeof(UnityEngine.UI.RectMask2D), typeof(UnityEngine.UI.ScrollRect));
-        viewportObj.transform.SetParent(_dockContainerObj.transform, false);
-
-        RectTransform vpRt = viewportObj.GetComponent<RectTransform>();
-        vpRt.anchorMin = Vector2.zero;
-        vpRt.anchorMax = Vector2.one;
-        vpRt.offsetMin = new Vector2(40f, 8f);
-        vpRt.offsetMax = new Vector2(-40f, -8f);
-
-        _dockScrollRect = viewportObj.GetComponent<UnityEngine.UI.ScrollRect>();
-        _dockScrollRect.horizontal = true;
-        _dockScrollRect.vertical = false;
-        _dockScrollRect.movementType = UnityEngine.UI.ScrollRect.MovementType.Clamped;
-        _dockScrollRect.scrollSensitivity = 25f;
-
-        // --- Scroll Content Container ---
-        GameObject contentObj = new GameObject("DockContent", typeof(RectTransform), typeof(UnityEngine.UI.HorizontalLayoutGroup), typeof(UnityEngine.UI.ContentSizeFitter));
-        contentObj.transform.SetParent(viewportObj.transform, false);
-
-        RectTransform contentRt = contentObj.GetComponent<RectTransform>();
-        contentRt.anchorMin = new Vector2(0f, 0f);
-        contentRt.anchorMax = new Vector2(0f, 1f);
-        contentRt.pivot = new Vector2(0f, 0.5f);
-        contentRt.sizeDelta = new Vector2(0f, 0f);
-
-        var hlg = contentObj.GetComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-        hlg.spacing = 10f;
-        hlg.padding = new RectOffset(6, 6, 2, 2);
-        hlg.childAlignment = TextAnchor.MiddleLeft;
-        hlg.childControlWidth = false;
-        hlg.childControlHeight = true;
-        hlg.childForceExpandWidth = false;
-        hlg.childForceExpandHeight = true;
-
-        var csf = contentObj.GetComponent<UnityEngine.UI.ContentSizeFitter>();
-        csf.horizontalFit = UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
-        csf.verticalFit = UnityEngine.UI.ContentSizeFitter.FitMode.Unconstrained;
-
-        _dockScrollRect.content = contentRt;
-        _dockScrollRect.viewport = vpRt;
-
-        // --- 17 Infrastructure Node Catalog ---
-        (string key, string name, string cost, string hexColor, string icon)[] nodes = new[]
-        {
-            ("1", "Generator",      "Free",  "#FACC15", "[GEN]"),
-            ("2", "Load Balancer",  "$150",  "#38BDF8", "[LB]"),
-            ("3", "Compute",        "$200",  "#4ADE80", "[CPU]"),
-            ("4", "Firewall",       "$150",  "#F87171", "[FW]"),
-            ("5", "CDN",            "$250",  "#22D3EE", "[CDN]"),
-            ("6", "Storage",        "$300",  "#CBD5E1", "[STR]"),
-            ("7", "Database",       "$350",  "#FB923C", "[DB]"),
-            ("8", "Cache",          "$200",  "#E879F9", "[MEM]"),
-            ("9", "Msg Queue",      "$200",  "#818CF8", "[MQ]"),
-            ("0", "GPU Cluster",    "$400",  "#F472B6", "[GPU]"),
-            ("Y", "Search Engine",  "$300",  "#2DD4BF", "[SRC]"),
-            ("U", "Auth (IdP)",     "$220",  "#FBBF24", "[IDP]"),
-            ("I", "API Gateway",    "$200",  "#C084FC", "[GW]"),
-            ("O", "Serverless",     "$100",  "#A3E635", "[FN]"),
-            ("P", "Dead-Letter",    "$180",  "#EF4444", "[DLQ]"),
-            ("J", "Pub/Sub",        "$220",  "#60A5FA", "[PUB]"),
-            ("K", "Read Replica",   "$250",  "#F59E0B", "[REP]")
-        };
-
-        _dockSlotImages.Clear();
-
-        for (int i = 0; i < nodes.Length; i++)
-        {
-            var (key, name, cost, hexColor, icon) = nodes[i];
-            GameObject slotObj = new GameObject($"Slot_{key}", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(UnityEngine.UI.LayoutElement));
-            slotObj.transform.SetParent(contentObj.transform, false);
-
-            var le = slotObj.GetComponent<UnityEngine.UI.LayoutElement>();
-            le.preferredWidth = 114f;
-
-            UnityEngine.UI.Image slotImg = slotObj.GetComponent<UnityEngine.UI.Image>();
-            slotImg.color = new Color(0.06f, 0.09f, 0.16f, 0.92f);
-            if (dockBgImg.sprite != null)
-            {
-                slotImg.sprite = dockBgImg.sprite;
-                slotImg.type = UnityEngine.UI.Image.Type.Sliced;
-            }
-
-            UnityEngine.UI.Button btn = slotObj.GetComponent<UnityEngine.UI.Button>();
-            ColorBlock cb = btn.colors;
-            cb.normalColor = new Color(0.06f, 0.09f, 0.16f, 0.92f);
-            cb.highlightedColor = new Color(0.12f, 0.22f, 0.38f, 0.98f);
-            cb.pressedColor = new Color(0.20f, 0.38f, 0.60f, 1.0f);
-            cb.selectedColor = new Color(0.14f, 0.34f, 0.56f, 0.98f);
-            btn.colors = cb;
-
-            int slotIndex = i;
-            bool isAllowed = CampaignManager.Instance == null || CampaignManager.Instance.IsNodeAllowed(slotIndex);
-
-            btn.onClick.AddListener(() =>
-            {
-                NodePlacementManager.Instance?.SelectNodeToPlace(slotIndex);
-            });
-
-            _dockSlotImages.Add(slotImg);
-
-            // Colored accent strip at the top of each slot
-            Color accentColor;
-            ColorUtility.TryParseHtmlString(hexColor, out accentColor);
-            GameObject accentObj = new GameObject($"Accent_{key}", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-            accentObj.transform.SetParent(slotObj.transform, false);
-            RectTransform acRt = accentObj.GetComponent<RectTransform>();
-            acRt.anchorMin = new Vector2(0f, 1f);
-            acRt.anchorMax = new Vector2(1f, 1f);
-            acRt.pivot = new Vector2(0.5f, 1f);
-            acRt.anchoredPosition = Vector2.zero;
-            acRt.sizeDelta = new Vector2(0f, 3f);
-            UnityEngine.UI.Image acImg = accentObj.GetComponent<UnityEngine.UI.Image>();
-            acImg.color = isAllowed ? accentColor : new Color(0.2f, 0.25f, 0.35f, 0.5f);
-            acImg.raycastTarget = false;
-
-            TMP_Text slotText = Instantiate(StatTextTemplate, slotObj.transform);
-            slotText.gameObject.SetActive(true);
-            slotText.fontSize = 15f;
-            slotText.lineSpacing = 1.5f;
-            slotText.alignment = TextAlignmentOptions.Center;
-            slotText.raycastTarget = false;
-
-            if (isAllowed)
-            {
-                slotText.text = $"<color={hexColor}><size=120%><b>{icon}</b></size></color>\n<color=#FFFFFF><b>{name}</b></color>\n<size=85%><color=#64748B>[{key}]</color> <color=#94A3B8>{cost}</color></size>";
-            }
-            else
-            {
-                slotImg.color = new Color(0.03f, 0.04f, 0.08f, 0.70f);
-                btn.interactable = false;
-                slotText.text = $"<color=#475569><size=120%><b>[🔒]</b></size></color>\n<color=#64748B><b>{name}</b></color>\n<size=85%><color=#EF4444>LOCKED</color></size>";
-            }
-
-            RectTransform textRt = slotText.rectTransform;
-            textRt.anchorMin = Vector2.zero;
-            textRt.anchorMax = Vector2.one;
-            textRt.sizeDelta = Vector2.zero;
-            textRt.anchoredPosition = new Vector2(0f, -2f);
-        }
-
-        // Navigation hints in bottom-left
-        _controlsHintObj = new GameObject("ControlsHint", typeof(RectTransform));
-        _controlsHintObj.transform.SetParent(canvas.transform, false);
-        RectTransform hintRt = _controlsHintObj.GetComponent<RectTransform>();
-        hintRt.anchorMin = new Vector2(0f, 0f);
-        hintRt.anchorMax = new Vector2(0f, 0f);
-        hintRt.pivot = new Vector2(0f, 0f);
-        hintRt.anchoredPosition = new Vector2(30f, 142f);
-        hintRt.sizeDelta = new Vector2(850f, 40f);
-
-        TMP_Text hintText = Instantiate(StatTextTemplate, _controlsHintObj.transform);
-        hintText.gameObject.SetActive(true);
-        hintText.fontSize = 16f;
-        hintText.alignment = TextAlignmentOptions.Left;
-        hintText.text = "<color=#38BDF8>[1-0 / Y-K / Click Dock]</color> <color=#CBD5E1>Place</color>  <color=#334155>│</color>  <color=#38BDF8>[L-Click Node]</color> <color=#CBD5E1>Wire</color>  <color=#334155>│</color>  <color=#38BDF8>[Scroll / ❮ ❯]</color> <color=#CBD5E1>Browse</color>  <color=#334155>│</color>  <color=#EF4444>[R-Click / ESC]</color> <color=#CBD5E1>Cancel</color>";
-        RectTransform htRt = hintText.rectTransform;
-        htRt.anchorMin = Vector2.zero;
-        htRt.anchorMax = Vector2.one;
-        htRt.sizeDelta = Vector2.zero;
-        htRt.anchoredPosition = Vector2.zero;
-    }
-
-    private void CreateAlertToast(Canvas canvas)
-    {
-        _alertObj = new GameObject("AlertToast", typeof(RectTransform), typeof(Image));
-        _alertObj.transform.SetParent(canvas.transform, false);
-
-        RectTransform rt = _alertObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 1f);
-        rt.anchorMax = new Vector2(0.5f, 1f);
-        rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, -70f);
-        rt.sizeDelta = new Vector2(420f, 44f);
-
-        Image img = _alertObj.GetComponent<Image>();
-        img.color = new Color(0.18f, 0.05f, 0.08f, 0.96f);
-        if (HudContainer != null && HudContainer.TryGetComponent<Image>(out var hImg) && hImg.sprite != null)
-        {
-            img.sprite = hImg.sprite;
-            img.type = Image.Type.Sliced;
-        }
-
-        _alertText = Instantiate(StatTextTemplate, _alertObj.transform);
-        _alertText.gameObject.SetActive(true);
-        _alertText.fontSize = 14f;
-        _alertText.alignment = TextAlignmentOptions.Center;
-        _alertText.raycastTarget = false;
-        RectTransform trt = _alertText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-
-        _alertObj.SetActive(false);
-    }
-
-    private void CreateNodeInspector(Canvas canvas)
-    {
-        _inspectorPanel = new GameObject("NodeInspector", typeof(RectTransform), typeof(Image));
-        _inspectorPanel.transform.SetParent(canvas.transform, false);
-
-        RectTransform rt = _inspectorPanel.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(1f, 0.5f);
-        rt.anchorMax = new Vector2(1f, 0.5f);
-        rt.pivot = new Vector2(1f, 0.5f);
-        rt.anchoredPosition = new Vector2(-20f, 0f);
-        rt.sizeDelta = new Vector2(290f, 275f);
-
-        Image img = _inspectorPanel.GetComponent<Image>();
-        img.color = new Color(0.043f, 0.059f, 0.098f, 0.95f);
-        if (HudContainer != null && HudContainer.TryGetComponent<Image>(out var hImg) && hImg.sprite != null)
-        {
-            img.sprite = hImg.sprite;
-            img.type = Image.Type.Sliced;
-        }
-
-        // Title
-        GameObject titleObj = new GameObject("InspectorTitle", typeof(RectTransform));
-        titleObj.transform.SetParent(_inspectorPanel.transform, false);
-        RectTransform titleRt = titleObj.GetComponent<RectTransform>();
-        titleRt.anchorMin = new Vector2(0f, 1f);
-        titleRt.anchorMax = new Vector2(1f, 1f);
-        titleRt.pivot = new Vector2(0.5f, 1f);
-        titleRt.anchoredPosition = new Vector2(0f, -14f);
-        titleRt.sizeDelta = new Vector2(-24f, 32f);
-
-        _inspectorTitleText = Instantiate(StatTextTemplate, titleObj.transform);
-        _inspectorTitleText.gameObject.SetActive(true);
-        _inspectorTitleText.fontSize = 15f;
-        _inspectorTitleText.alignment = TextAlignmentOptions.MidlineLeft;
-        _inspectorTitleText.raycastTarget = false;
-        RectTransform trt = _inspectorTitleText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-
-        // Details (Queue, Rate, Upkeep)
-        GameObject detailsObj = new GameObject("InspectorDetails", typeof(RectTransform));
-        detailsObj.transform.SetParent(_inspectorPanel.transform, false);
-        RectTransform detRt = detailsObj.GetComponent<RectTransform>();
-        detRt.anchorMin = new Vector2(0f, 1f);
-        detRt.anchorMax = new Vector2(1f, 1f);
-        detRt.pivot = new Vector2(0.5f, 1f);
-        detRt.anchoredPosition = new Vector2(0f, -48f);
-        detRt.sizeDelta = new Vector2(-24f, 105f);
-
-        _inspectorDetailsText = Instantiate(StatTextTemplate, detailsObj.transform);
-        _inspectorDetailsText.gameObject.SetActive(true);
-        _inspectorDetailsText.fontSize = 11.5f;
-        _inspectorDetailsText.alignment = TextAlignmentOptions.TopLeft;
-        _inspectorDetailsText.raycastTarget = false;
-        RectTransform drt = _inspectorDetailsText.rectTransform;
-        drt.anchorMin = Vector2.zero;
-        drt.anchorMax = Vector2.one;
-        drt.sizeDelta = Vector2.zero;
-        drt.anchoredPosition = Vector2.zero;
-
-        // Upgrade Button
-        GameObject upBtnObj = new GameObject("UpgradeButton", typeof(RectTransform), typeof(Image), typeof(Button));
-        upBtnObj.transform.SetParent(_inspectorPanel.transform, false);
-        RectTransform upRt = upBtnObj.GetComponent<RectTransform>();
-        upRt.anchorMin = new Vector2(0f, 0f);
-        upRt.anchorMax = new Vector2(1f, 0f);
-        upRt.pivot = new Vector2(0.5f, 0f);
-        upRt.anchoredPosition = new Vector2(0f, 56f);
-        upRt.sizeDelta = new Vector2(-24f, 36f);
-
-        Image upImg = upBtnObj.GetComponent<Image>();
-        upImg.color = new Color(0.08f, 0.25f, 0.42f, 0.95f);
-        if (img.sprite != null) { upImg.sprite = img.sprite; upImg.type = Image.Type.Sliced; }
-
-        _inspectorUpgradeBtn = upBtnObj.GetComponent<Button>();
-        _inspectorUpgradeBtn.onClick.AddListener(() =>
-        {
-            NodePlacementManager.Instance?.UpgradeSelectedNode();
-        });
-
-        _inspectorUpgradeBtnText = Instantiate(StatTextTemplate, upBtnObj.transform);
-        _inspectorUpgradeBtnText.gameObject.SetActive(true);
-        _inspectorUpgradeBtnText.fontSize = 12f;
-        _inspectorUpgradeBtnText.alignment = TextAlignmentOptions.Center;
-        _inspectorUpgradeBtnText.raycastTarget = false;
-        RectTransform upTRt = _inspectorUpgradeBtnText.rectTransform;
-        upTRt.anchorMin = Vector2.zero;
-        upTRt.anchorMax = Vector2.one;
-        upTRt.sizeDelta = Vector2.zero;
-        upTRt.anchoredPosition = Vector2.zero;
-
-        // Sell Button
-        GameObject sellBtnObj = new GameObject("SellButton", typeof(RectTransform), typeof(Image), typeof(Button));
-        sellBtnObj.transform.SetParent(_inspectorPanel.transform, false);
-        RectTransform sellRt = sellBtnObj.GetComponent<RectTransform>();
-        sellRt.anchorMin = new Vector2(0f, 0f);
-        sellRt.anchorMax = new Vector2(1f, 0f);
-        sellRt.pivot = new Vector2(0.5f, 0f);
-        sellRt.anchoredPosition = new Vector2(0f, 14f);
-        sellRt.sizeDelta = new Vector2(-24f, 34f);
-
-        Image sellImg = sellBtnObj.GetComponent<Image>();
-        sellImg.color = new Color(0.24f, 0.08f, 0.12f, 0.95f);
-        if (img.sprite != null) { sellImg.sprite = img.sprite; sellImg.type = Image.Type.Sliced; }
-
-        _inspectorSellBtn = sellBtnObj.GetComponent<Button>();
-        _inspectorSellBtn.onClick.AddListener(() =>
-        {
-            NodePlacementManager.Instance?.SellSelectedNode();
-        });
-
-        _inspectorSellBtnText = Instantiate(StatTextTemplate, sellBtnObj.transform);
-        _inspectorSellBtnText.gameObject.SetActive(true);
-        _inspectorSellBtnText.fontSize = 12f;
-        _inspectorSellBtnText.alignment = TextAlignmentOptions.Center;
-        _inspectorSellBtnText.raycastTarget = false;
-        RectTransform sellTRt = _inspectorSellBtnText.rectTransform;
-        sellTRt.anchorMin = Vector2.zero;
-        sellTRt.anchorMax = Vector2.one;
-        sellTRt.sizeDelta = Vector2.zero;
-        sellTRt.anchoredPosition = Vector2.zero;
-
-        _inspectorPanel.SetActive(false);
-    }
-
-    private void CreateGameOverModal(Canvas canvas)
-    {
-        _gameOverModal = new GameObject("GameOverModal", typeof(RectTransform), typeof(Image));
-        _gameOverModal.transform.SetParent(canvas.transform, false);
-
-        RectTransform modalRt = _gameOverModal.GetComponent<RectTransform>();
-        modalRt.anchorMin = Vector2.zero;
-        modalRt.anchorMax = Vector2.one;
-        modalRt.sizeDelta = Vector2.zero;
-        modalRt.anchoredPosition = Vector2.zero;
-
-        Image backdrop = _gameOverModal.GetComponent<Image>();
-        backdrop.color = new Color(0.015f, 0.025f, 0.05f, 0.94f);
-
-        // Center card
-        GameObject cardObj = new GameObject("Card", typeof(RectTransform), typeof(Image));
-        cardObj.transform.SetParent(_gameOverModal.transform, false);
-
-        RectTransform cardRt = cardObj.GetComponent<RectTransform>();
-        cardRt.anchorMin = new Vector2(0.5f, 0.5f);
-        cardRt.anchorMax = new Vector2(0.5f, 0.5f);
-        cardRt.pivot = new Vector2(0.5f, 0.5f);
-        cardRt.sizeDelta = new Vector2(560f, 420f);
-
-        Image cardImg = cardObj.GetComponent<Image>();
-        cardImg.color = new Color(0.05f, 0.08f, 0.14f, 0.98f);
-        if (HudContainer != null && HudContainer.TryGetComponent<Image>(out var hImg) && hImg.sprite != null)
-        {
-            cardImg.sprite = hImg.sprite;
-            cardImg.type = Image.Type.Sliced;
-        }
-
-        // Header Title
-        GameObject headerObj = new GameObject("Header", typeof(RectTransform));
-        headerObj.transform.SetParent(cardObj.transform, false);
-        RectTransform headRt = headerObj.GetComponent<RectTransform>();
-        headRt.anchorMin = new Vector2(0f, 1f);
-        headRt.anchorMax = new Vector2(1f, 1f);
-        headRt.pivot = new Vector2(0.5f, 1f);
-        headRt.anchoredPosition = new Vector2(0f, -22f);
-        headRt.sizeDelta = new Vector2(-40f, 44f);
-
-        TMP_Text header = Instantiate(StatTextTemplate, headerObj.transform);
-        header.gameObject.SetActive(true);
-        header.fontSize = 22f;
-        header.alignment = TextAlignmentOptions.Center;
-        header.text = "<color=#EF4444><b>⚠️  INFRASTRUCTURE COLLAPSED</b></color>";
-        header.raycastTarget = false;
-        RectTransform htrt = header.rectTransform;
-        htrt.anchorMin = Vector2.zero;
-        htrt.anchorMax = Vector2.one;
-        htrt.sizeDelta = Vector2.zero;
-        htrt.anchoredPosition = Vector2.zero;
-
-        // Reason Text
-        GameObject reasonObj = new GameObject("Reason", typeof(RectTransform));
-        reasonObj.transform.SetParent(cardObj.transform, false);
-        RectTransform rRt = reasonObj.GetComponent<RectTransform>();
-        rRt.anchorMin = new Vector2(0f, 1f);
-        rRt.anchorMax = new Vector2(1f, 1f);
-        rRt.pivot = new Vector2(0.5f, 1f);
-        rRt.anchoredPosition = new Vector2(0f, -72f);
-        rRt.sizeDelta = new Vector2(-50f, 40f);
-
-        _gameOverReasonText = Instantiate(StatTextTemplate, reasonObj.transform);
-        _gameOverReasonText.gameObject.SetActive(true);
-        _gameOverReasonText.fontSize = 13.5f;
-        _gameOverReasonText.alignment = TextAlignmentOptions.Center;
-        _gameOverReasonText.raycastTarget = false;
-        RectTransform rtrt = _gameOverReasonText.rectTransform;
-        rtrt.anchorMin = Vector2.zero;
-        rtrt.anchorMax = Vector2.one;
-        rtrt.sizeDelta = Vector2.zero;
-        rtrt.anchoredPosition = Vector2.zero;
-
-        // Stats Text
-        GameObject statsObj = new GameObject("Stats", typeof(RectTransform));
-        statsObj.transform.SetParent(cardObj.transform, false);
-        RectTransform sRt = statsObj.GetComponent<RectTransform>();
-        sRt.anchorMin = new Vector2(0f, 1f);
-        sRt.anchorMax = new Vector2(1f, 1f);
-        sRt.pivot = new Vector2(0.5f, 1f);
-        sRt.anchoredPosition = new Vector2(0f, -120f);
-        sRt.sizeDelta = new Vector2(-60f, 160f);
-
-        _gameOverStatsText = Instantiate(StatTextTemplate, statsObj.transform);
-        _gameOverStatsText.gameObject.SetActive(true);
-        _gameOverStatsText.fontSize = 14f;
-        _gameOverStatsText.alignment = TextAlignmentOptions.TopLeft;
-        _gameOverStatsText.lineSpacing = 16f;
-        _gameOverStatsText.raycastTarget = false;
-        RectTransform strt = _gameOverStatsText.rectTransform;
-        strt.anchorMin = Vector2.zero;
-        strt.anchorMax = Vector2.one;
-        strt.sizeDelta = Vector2.zero;
-        strt.anchoredPosition = Vector2.zero;
-
-        // Restart Button
-        GameObject rstBtnObj = new GameObject("RestartButton", typeof(RectTransform), typeof(Image), typeof(Button));
-        rstBtnObj.transform.SetParent(cardObj.transform, false);
-        RectTransform rstRt = rstBtnObj.GetComponent<RectTransform>();
-        rstRt.anchorMin = new Vector2(0.5f, 0f);
-        rstRt.anchorMax = new Vector2(0.5f, 0f);
-        rstRt.pivot = new Vector2(0.5f, 0f);
-        rstRt.anchoredPosition = new Vector2(-125f, 26f);
-        rstRt.sizeDelta = new Vector2(230f, 48f);
-
-        Image rstImg = rstBtnObj.GetComponent<Image>();
-        rstImg.color = new Color(0.08f, 0.45f, 0.72f, 1f);
-        if (cardImg.sprite != null) { rstImg.sprite = cardImg.sprite; rstImg.type = Image.Type.Sliced; }
-
-        Button rstBtn = rstBtnObj.GetComponent<Button>();
-        ColorBlock rcb = rstBtn.colors;
-        rcb.normalColor = new Color(0.08f, 0.45f, 0.72f, 1f);
-        rcb.highlightedColor = new Color(0.14f, 0.58f, 0.90f, 1f);
-        rcb.pressedColor = new Color(0.05f, 0.32f, 0.52f, 1f);
-        rcb.selectedColor = new Color(0.08f, 0.45f, 0.72f, 1f);
-        rstBtn.colors = rcb;
-
-        rstBtn.onClick.AddListener(() =>
-        {
-            Time.timeScale = 1f;
-            if (CampaignManager.Instance != null && CampaignManager.Instance.CurrentMode == GameMode.Campaign)
-            {
-                CampaignManager.Instance.RestartCurrentLevel();
-            }
-            else
-            {
-                SceneManager.LoadScene(SceneManager.GetActiveScene().name);
-            }
-        });
-
-        TMP_Text rstText = Instantiate(StatTextTemplate, rstBtnObj.transform);
-        rstText.gameObject.SetActive(true);
-        rstText.fontSize = 14f;
-        rstText.alignment = TextAlignmentOptions.Center;
-        rstText.text = "<b>🔄  RESTART LEVEL</b>";
-        rstText.raycastTarget = false;
-        RectTransform rstTRt = rstText.rectTransform;
-        rstTRt.anchorMin = Vector2.zero;
-        rstTRt.anchorMax = Vector2.one;
-        rstTRt.sizeDelta = Vector2.zero;
-        rstTRt.anchoredPosition = Vector2.zero;
-
-        // Main Menu Button
-        GameObject menuBtnObj = new GameObject("MenuButton", typeof(RectTransform), typeof(Image), typeof(Button));
-        menuBtnObj.transform.SetParent(cardObj.transform, false);
-        RectTransform menuRt = menuBtnObj.GetComponent<RectTransform>();
-        menuRt.anchorMin = new Vector2(0.5f, 0f);
-        menuRt.anchorMax = new Vector2(0.5f, 0f);
-        menuRt.pivot = new Vector2(0.5f, 0f);
-        menuRt.anchoredPosition = new Vector2(125f, 26f);
-        menuRt.sizeDelta = new Vector2(230f, 48f);
-
-        Image menuImg = menuBtnObj.GetComponent<Image>();
-        menuImg.color = new Color(0.20f, 0.24f, 0.35f, 1f);
-        if (cardImg.sprite != null) { menuImg.sprite = cardImg.sprite; menuImg.type = Image.Type.Sliced; }
-
-        Button menuBtn = menuBtnObj.GetComponent<Button>();
-        ColorBlock mcb = menuBtn.colors;
-        mcb.normalColor = new Color(0.20f, 0.24f, 0.35f, 1f);
-        mcb.highlightedColor = new Color(0.28f, 0.34f, 0.48f, 1f);
-        mcb.pressedColor = new Color(0.12f, 0.15f, 0.22f, 1f);
-        mcb.selectedColor = new Color(0.20f, 0.24f, 0.35f, 1f);
-        menuBtn.colors = mcb;
-
-        menuBtn.onClick.AddListener(() =>
-        {
-            Time.timeScale = 1f;
-            if (CampaignManager.Instance != null)
-                CampaignManager.Instance.ReturnToMainMenu();
-            else
-                SceneManager.LoadScene("MainMenu");
-        });
-
-        TMP_Text menuText = Instantiate(StatTextTemplate, menuBtnObj.transform);
-        menuText.gameObject.SetActive(true);
-        menuText.fontSize = 14f;
-        menuText.alignment = TextAlignmentOptions.Center;
-        menuText.text = "<b>🏠  MAIN MENU</b>";
-        menuText.raycastTarget = false;
-        RectTransform menuTRt = menuText.rectTransform;
-        menuTRt.anchorMin = Vector2.zero;
-        menuTRt.anchorMax = Vector2.one;
-        menuTRt.sizeDelta = Vector2.zero;
-        menuTRt.anchoredPosition = Vector2.zero;
-
-        _gameOverModal.SetActive(false);
-    }
-
-    public void ShowAlert(string message)
-    {
-        if (_alertObj == null) return;
-        _alertText.text = $"<color=#F59E0B>[!]</color>  <color=#F87171><b>{message}</b></color>";
-        _alertObj.SetActive(true);
-        _alertTimer = 2.5f;
-    }
-
-    public void ShowNodeInspector(BaseNode node)
-    {
-        _inspectedNode = node;
-        if (_inspectorPanel != null)
-        {
-            _inspectorPanel.SetActive(true);
-            UpdateNodeInspector();
-        }
-    }
-
-    public void UpdateNodeInspector()
-    {
-        if (_inspectedNode == null)
-        {
-            HideNodeInspector();
-            return;
-        }
-
-        if (_inspectorTitleText != null)
-        {
-            string tierBadge = _inspectedNode.PurchaseCost > 0 ? $" <color=#FACC15>[Tier {_inspectedNode.Tier}]</color>" : "";
-            _inspectorTitleText.text = $"<color=#38BDF8><b>{_inspectedNode.NodeName}</b></color>{tierBadge}";
-        }
-
-        if (_inspectorDetailsText != null)
-        {
-            float upkeep = _inspectedNode.GetCurrentUpkeepPerMinute();
-            string details = $"<color=#94A3B8>Queue:</color> <b>{_inspectedNode.CurrentQueueCount} / {_inspectedNode.MaxQueueCapacity}</b>\n" +
-                             $"<color=#94A3B8>Rate:</color> <b>{_inspectedNode.ProcessingRatePerSecond:F1} req/s</b>  <color=#94A3B8>Upkeep:</color> <b>${upkeep:F0}/m</b>";
-
-            if (_inspectedNode.TryGetComponent<CircuitBreaker>(out var cb))
-            {
-                string cbColor = cb.State == BreakerState.Closed ? "#10B981" : (cb.State == BreakerState.HalfOpen ? "#F59E0B" : "#EF4444");
-                details += $"\n<color=#94A3B8>Circuit Breaker:</color> <color={cbColor}><b>{cb.State.ToString().ToUpper()}</b></color> (Trips: {cb.TripCount})";
-            }
-
-            if (_inspectedNode.TryGetComponent<AutoScaler>(out var scaler))
-            {
-                string status = scaler.AutoScalingEnabled ? $"<color=#38BDF8><b>ACTIVE</b></color> ({scaler.ActiveReplicaCount}/{scaler.MaxReplicas})" : "<color=#64748B>DISABLED</color>";
-                details += $"\n<color=#94A3B8>Auto-Scale:</color> {status}";
-            }
-
-            _inspectorDetailsText.text = details;
-        }
-
-        if (_inspectorUpgradeBtn != null && _inspectorUpgradeBtnText != null)
-        {
-            if (_inspectedNode.PurchaseCost <= 0)
-            {
-                _inspectorUpgradeBtn.gameObject.SetActive(false);
-            }
-            else if (_inspectedNode.CanUpgrade)
-            {
-                _inspectorUpgradeBtn.gameObject.SetActive(true);
-                _inspectorUpgradeBtn.interactable = true;
-                _inspectorUpgradeBtnText.text = $"Upgrade to T{_inspectedNode.Tier + 1} (${_inspectedNode.UpgradeCost:F0})";
-            }
-            else
-            {
-                _inspectorUpgradeBtn.gameObject.SetActive(true);
-                _inspectorUpgradeBtn.interactable = false;
-                _inspectorUpgradeBtnText.text = "Max Tier (T3)";
-            }
-        }
-
-        if (_inspectorSellBtn != null && _inspectorSellBtnText != null)
-        {
-            if (_inspectedNode.PurchaseCost <= 0)
-            {
-                _inspectorSellBtn.gameObject.SetActive(false);
-            }
-            else
-            {
-                _inspectorSellBtn.gameObject.SetActive(true);
-                _inspectorSellBtnText.text = $"Decommission (+${_inspectedNode.SellRefund:F0})";
-            }
-        }
-    }
-
-    public void HideNodeInspector()
-    {
-        _inspectedNode = null;
-        if (_inspectorPanel != null)
-        {
-            _inspectorPanel.SetActive(false);
-        }
-    }
-
-    public void ShowGameOverModal(string reason, float sessionTime, int successful, float goodput, float peakRps, float revenue)
-    {
-        if (_gameOverModal == null) return;
-        Time.timeScale = 0f;
-        _gameOverModal.SetActive(true);
-        _gameOverModal.transform.SetAsLastSibling();
-
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
-
-        if (_dockContainerObj != null) _dockContainerObj.SetActive(false);
-        if (_dockLabelObj != null) _dockLabelObj.SetActive(false);
-        if (_controlsHintObj != null) _controlsHintObj.SetActive(false);
-        if (_speedControlsObj != null) _speedControlsObj.SetActive(false);
-        if (_topMenuBtnObj != null) _topMenuBtnObj.SetActive(false);
-        if (_inspectorPanel != null) _inspectorPanel.SetActive(false);
-        if (_objectiveTrackerObj != null) _objectiveTrackerObj.SetActive(false);
-        if (_waveIndicatorObj != null) _waveIndicatorObj.SetActive(false);
-        if (_sparklineObj != null) _sparklineObj.SetActive(false);
-        if (HudContainer != null) HudContainer.gameObject.SetActive(false);
-
-        if (_gameOverReasonText != null)
-        {
-            _gameOverReasonText.text = $"<color=#F87171>{reason}</color>";
-        }
-
-        if (_gameOverStatsText != null)
-        {
-            int minutes = Mathf.FloorToInt(sessionTime / 60f);
-            int seconds = Mathf.FloorToInt(sessionTime % 60f);
-            _gameOverStatsText.text = $"<color=#94A3B8>Time Survived:</color> <b>{minutes:00}:{seconds:00}</b>\n" +
-                                     $"<color=#94A3B8>Legitimate Requests Served:</color> <b>{successful:N0}</b>\n" +
-                                     $"<color=#94A3B8>Peak Ingress Throughput:</color> <b>{peakRps:F0} RPS</b>\n" +
-                                     $"<color=#94A3B8>Final Goodput SLA:</color> <b>{goodput:F1}%</b>\n" +
-                                     $"<color=#94A3B8>Total Revenue Earned:</color> <color=#10B981><b>${revenue:N0}</b></color>";
-        }
-    }
-
-    /// <summary>
-    /// Highlights the active placement button slot in the bottom dock. Pass -1 to reset.
-    /// </summary>
-    public void SetActiveDockSlot(int activeIndex)
-    {
-        for (int i = 0; i < _dockSlotImages.Count; i++)
-        {
-            if (_dockSlotImages[i] == null) continue;
-            if (i == activeIndex)
-            {
-                _dockSlotImages[i].color = new Color(0.12f, 0.36f, 0.62f, 0.98f);
-                _dockSlotImages[i].transform.localScale = Vector3.one * 1.05f;
-            }
-            else
-            {
-                _dockSlotImages[i].color = new Color(0.06f, 0.09f, 0.16f, 0.92f);
-                _dockSlotImages[i].transform.localScale = Vector3.one;
-            }
-        }
-
-        // Auto-scroll horizontal quickbar to keep the armed node slot in view
-        if (_dockScrollRect != null && activeIndex >= 0 && _dockSlotImages.Count > 1)
-        {
-            float targetNorm = Mathf.Clamp01((float)activeIndex / (_dockSlotImages.Count - 1));
-            _dockScrollRect.horizontalNormalizedPosition = targetNorm;
-        }
+        ShowIntroIfNeeded();
     }
 
     private void Update()
     {
-        if (_alertObj != null && _alertObj.activeSelf)
-        {
-            _alertTimer -= Time.deltaTime;
-            if (_alertTimer <= 0f)
-            {
-                _alertObj.SetActive(false);
-            }
-        }
-
-        if (_inspectedNode != null && _inspectorPanel != null && _inspectorPanel.activeSelf)
-        {
-            UpdateNodeInspector();
-        }
+        UpdateToasts();
+        HandleHotkeys();
 
         if (NetworkTelemetry.Instance == null) return;
 
-        for (int i = 0; i < Stats.Count && i < _instances.Count; i++)
+        UpdateTopBar();
+        UpdatePhaseCard();
+        UpdateObjectiveCard();
+        UpdateTrafficCard();
+
+        if (_inspectedNode != null && _inspectorPanel != null && _inspectorPanel.activeSelf)
+            UpdateNodeInspector();
+        else if (_inspectorPanel != null && _inspectorPanel.activeSelf && _inspectedNode == null)
+            HideNodeInspector();
+
+        _slowTimer -= Time.unscaledDeltaTime;
+        if (_slowTimer <= 0f)
         {
-            _instances[i].text = FormatStat(Stats[i]);
-        }
-
-        ArrangeHorizontally();
-
-        // Update speed indicator
-        UpdateSpeedIndicator();
-
-        // Update wave indicator
-        UpdateWaveIndicator();
-
-        // Update sparkline
-        UpdateSparkline();
-
-        // Update objective tracker for campaign mode
-        UpdateObjectiveTracker();
-    }
-
-    private void ArrangeHorizontally()
-    {
-        float leftMargin = 270f;   // Margin reserved for BrandTitle (width 250 + 20)
-        float rightMargin = 265f;  // Margin reserved for Menu + Speed buttons
-        float containerWidth = (HudContainer != null && HudContainer.rect.width > 0f) ? HudContainer.rect.width : 1920f;
-        float availableWidth = Mathf.Max(100f, containerWidth - leftMargin - rightMargin);
-
-        float totalPreferredWidth = 0f;
-        foreach (var text in _instances)
-        {
-            text.rectTransform.sizeDelta = new Vector2(text.preferredWidth, text.rectTransform.sizeDelta.y);
-            totalPreferredWidth += text.preferredWidth;
-        }
-
-        float effectiveSpacing = Spacing;
-        if (_instances.Count > 1)
-        {
-            float maxSpacing = (availableWidth - totalPreferredWidth) / (_instances.Count - 1);
-            effectiveSpacing = Mathf.Clamp(Mathf.Min(Spacing, maxSpacing), 6f, 22f);
-        }
-
-        float totalWidth = totalPreferredWidth + effectiveSpacing * Mathf.Max(0, _instances.Count - 1);
-        float startX = leftMargin + Mathf.Max(0f, (availableWidth - totalWidth) / 2f);
-
-        foreach (var text in _instances)
-        {
-            text.rectTransform.anchoredPosition = new Vector2(startX, 0f);
-            startX += text.preferredWidth + effectiveSpacing;
+            _slowTimer = 0.25f;
+            RefreshDockAffordability();
+            UpdateCoachHint();
         }
     }
 
-    private string FormatStat(HudStatEntry stat)
+    private void LateUpdate()
     {
-        NetworkTelemetry t = NetworkTelemetry.Instance;
-        switch (stat.Type)
+        // Clicking a button leaves it "selected"; Space/Enter would then re-press it.
+        if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null &&
+            EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() == null)
         {
-            case HudStatType.Budget:
-                {
-                    string color = t.Budget >= 0 ? GoodColor : BadColor;
-                    return $"<color={color}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={color}><b>${t.Budget:N0}</b></color>";
-                }
-            case HudStatType.RPS:
-                return $"<color={RpsColor}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={RpsColor}><b>{t.CurrentRPS:F0} <size=75%>RPS</size></b></color>";
-
-            case HudStatType.Goodput:
-                {
-                    string color = t.GoodputPercentage >= 80f ? GoodColor
-                                  : t.GoodputPercentage >= 50f ? WarnColor
-                                  : BadColor;
-                    return $"<color={color}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={color}><b>{t.GoodputPercentage:F1}%</b></color>";
-                }
-            case HudStatType.Reputation:
-                {
-                    string color = t.Reputation >= 80f ? RepColor
-                                  : t.Reputation >= 50f ? WarnColor
-                                  : BadColor;
-                    return $"<color={color}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={color}><b>{t.Reputation:F0}%</b></color>";
-                }
-            case HudStatType.Drops:
-                {
-                    string color = t.TotalRequestsDropped > 0 ? DropsColor : ValueDimColor;
-                    return $"<color={color}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={color}><b>{t.TotalRequestsDropped}</b></color>";
-                }
-            case HudStatType.Breaches:
-                {
-                    string color = t.TotalBreaches > 0 ? BadColor : ValueDimColor;
-                    return $"<color={color}>●</color> <color={LabelColor}>{stat.Label}</color>  <color={color}><b>{t.TotalBreaches}</b></color>";
-                }
-            default:
-                return $"{stat.Label}: ?";
+            EventSystem.current.SetSelectedGameObject(null);
         }
     }
 
-    // ─── Speed Controls ──────────────────────────────
+    // ─────────────────────────────────────────────────
+    //  Top Bar
+    // ─────────────────────────────────────────────────
 
-    private void CreateSpeedIndicator(Canvas canvas)
+    private void CreateTopBar()
     {
-        _speedControlsObj = new GameObject("SpeedControls", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        _speedControlsObj.transform.SetParent(canvas.transform, false);
-
-        RectTransform rt = _speedControlsObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(1f, 1f);
-        rt.anchorMax = new Vector2(1f, 1f);
-        rt.pivot = new Vector2(1f, 1f);
-        rt.anchoredPosition = new Vector2(-16f, -10f);
-        rt.sizeDelta = new Vector2(152f, 36f);
-
-        UnityEngine.UI.Image bgImg = _speedControlsObj.GetComponent<UnityEngine.UI.Image>();
-        bgImg.color = new Color(0.04f, 0.06f, 0.12f, 0.95f);
-        if (HudContainer != null && HudContainer.TryGetComponent<UnityEngine.UI.Image>(out var hImg) && hImg.sprite != null)
+        RectTransform bar = HudContainer;
+        if (bar == null)
         {
-            bgImg.sprite = hImg.sprite;
-            bgImg.type = UnityEngine.UI.Image.Type.Sliced;
+            Image barImg = UIFactory.CreatePanel(OverlayCanvas.transform, "HeaderPanel", UIFactory.Panel, false);
+            bar = barImg.rectTransform;
         }
 
-        var hlg = _speedControlsObj.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-        hlg.padding = new RectOffset(6, 6, 2, 2);
-        hlg.spacing = 6f;
+        bar.anchorMin = new Vector2(0f, 1f);
+        bar.anchorMax = new Vector2(1f, 1f);
+        bar.pivot = new Vector2(0.5f, 1f);
+        bar.anchoredPosition = Vector2.zero;
+        bar.sizeDelta = new Vector2(0f, TopBarHeight);
+
+        if (bar.TryGetComponent<Image>(out var bg))
+        {
+            bg.sprite = null;
+            bg.color = new Color(0.025f, 0.038f, 0.072f, 0.94f);
+        }
+
+        // Accent hairline under the bar
+        Image line = UIFactory.CreatePanel(bar, "AccentLine", new Color(0.22f, 0.74f, 0.97f, 0.35f), false, false);
+        UIFactory.Place(line.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(0f, 2f));
+
+        // Brand + mode badge
+        string mode = "SURVIVAL";
+        string modeHex = UIFactory.HexAccent;
+        CampaignManager cm = CampaignManager.Instance;
+        if (cm != null && cm.IsCampaign) { mode = $"CAMPAIGN · LEVEL {cm.CurrentLevel.LevelNumber}"; modeHex = UIFactory.HexGood; }
+        else if (cm != null && cm.CurrentMode == GameMode.Sandbox) { mode = "SANDBOX"; modeHex = "#C084FC"; }
+
+        TextMeshProUGUI brand = UIFactory.CreateText(bar, "Brand",
+            $"<color=#E2E8F0><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>\n<size=11><color={modeHex}>● {mode}</color></size>",
+            19f, TextAlignmentOptions.MidlineLeft);
+        brand.lineSpacing = -8f;
+        brand.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Place(brand.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), new Vector2(22f, 0f), new Vector2(260f, 0f));
+
+        // Stat chips (centered row)
+        RectTransform row = UIFactory.CreateRect("StatRow", bar);
+        UIFactory.Place(row, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f), new Vector2(-40f, 0f), new Vector2(1000f, 0f));
+        HorizontalLayoutGroup hlg = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hlg.spacing = 34f;
         hlg.childAlignment = TextAnchor.MiddleCenter;
         hlg.childControlWidth = true;
         hlg.childControlHeight = true;
         hlg.childForceExpandWidth = false;
         hlg.childForceExpandHeight = true;
 
-        // Decrease Speed Button
-        CreateSpeedButton("<<", () => NetworkTelemetry.Instance?.CycleSpeedDown(), new Vector2(24f, 0f), out _);
-
-        // Pause/Play Button
-        CreateSpeedButton("||", () => NetworkTelemetry.Instance?.TogglePause(), new Vector2(28f, 0f), out _pauseBtnText);
-
-        // Speed Display Text
-        _speedText = Instantiate(StatTextTemplate, _speedControlsObj.transform);
-        _speedText.gameObject.name = "SpeedText";
-        _speedText.gameObject.SetActive(true);
-        _speedText.fontSize = 14f;
-        _speedText.alignment = TextAlignmentOptions.Center;
-        _speedText.text = "1.0x";
-        
-        var le = _speedText.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-        le.preferredWidth = 45f;
-        
-        RectTransform trt = _speedText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-
-        // Increase Speed Button
-        CreateSpeedButton(">>", () => NetworkTelemetry.Instance?.CycleSpeedUp(), new Vector2(24f, 0f), out _);
-    }
-
-    private UnityEngine.UI.Button CreateSpeedButton(string label, UnityEngine.Events.UnityAction action, Vector2 size, out TMP_Text textComp)
-    {
-        GameObject btnObj = new GameObject("SpeedBtn", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(UnityEngine.UI.LayoutElement));
-        btnObj.transform.SetParent(_speedControlsObj.transform, false);
-
-        var le = btnObj.GetComponent<UnityEngine.UI.LayoutElement>();
-        le.preferredWidth = size.x;
-
-        UnityEngine.UI.Image img = btnObj.GetComponent<UnityEngine.UI.Image>();
-        img.color = new Color(0.12f, 0.22f, 0.38f, 0.8f);
-
-        UnityEngine.UI.Button btn = btnObj.GetComponent<UnityEngine.UI.Button>();
-        btn.onClick.AddListener(action);
-
-        TMP_Text btnText = Instantiate(StatTextTemplate, btnObj.transform);
-        btnText.gameObject.SetActive(true);
-        btnText.fontSize = 12f;
-        btnText.alignment = TextAlignmentOptions.Center;
-        btnText.text = label;
-        btnText.raycastTarget = false;
-        
-        RectTransform trt = btnText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-
-        textComp = btnText;
-        return btn;
-    }
-
-    private void UpdateSpeedIndicator()
-    {
-        if (_speedText == null || NetworkTelemetry.Instance == null) return;
-
-        float speed = Time.timeScale > 0f ? NetworkTelemetry.Instance.CurrentSpeedMultiplier : 0f;
-        if (speed == 0f)
+        _statTexts.Clear();
+        foreach (var stat in Stats)
         {
-            _speedText.text = "<color=#F59E0B>PAUSED</color>";
-            if (_pauseBtnText != null) _pauseBtnText.text = ">";
+            TextMeshProUGUI t = UIFactory.CreateText(row, $"Stat_{stat.Type}", "", 19f, TextAlignmentOptions.Center);
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.lineSpacing = -6f;
+            _statTexts.Add(t);
+        }
+
+        // Right group: help, menu, speed
+        RectTransform right = UIFactory.CreateRect("TopRight", bar);
+        _topRightGroup = right.gameObject;
+        UIFactory.Place(right, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(330f, -16f));
+        HorizontalLayoutGroup rh = right.gameObject.AddComponent<HorizontalLayoutGroup>();
+        rh.spacing = 6f;
+        rh.childAlignment = TextAnchor.MiddleRight;
+        rh.childControlWidth = true;
+        rh.childControlHeight = true;
+        rh.childForceExpandWidth = false;
+        rh.childForceExpandHeight = true;
+
+        Color btnColor = new Color(0.08f, 0.13f, 0.23f, 1f);
+        AddFixedButton(right, "«", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedDown(), 15f);
+        Button pause = AddFixedButton(right, "||", btnColor, 40f, () => NetworkTelemetry.Instance?.TogglePause(), 15f);
+        _pauseBtnText = UIFactory.GetLabel(pause);
+
+        Image speedBg = UIFactory.CreatePanel(right, "SpeedReadout", UIFactory.PanelInset, true, false);
+        speedBg.gameObject.AddComponent<LayoutElement>().preferredWidth = 74f;
+        _speedText = UIFactory.CreateText(speedBg.transform, "Speed", "1x", 15f, TextAlignmentOptions.Center);
+        UIFactory.Fill(_speedText.rectTransform);
+
+        AddFixedButton(right, "»", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedUp(), 15f);
+
+        RectTransform spacer = UIFactory.CreateRect("Spacer", right);
+        spacer.gameObject.AddComponent<LayoutElement>().preferredWidth = 8f;
+
+        AddFixedButton(right, "?", new Color(0.10f, 0.20f, 0.32f, 1f), 36f, () => ToggleHelp(), 15f);
+        AddFixedButton(right, "MENU", new Color(0.13f, 0.16f, 0.26f, 1f), 74f, () => TogglePauseMenu(), 13f);
+    }
+
+    private Button AddFixedButton(Transform parent, string label, Color color, float width, UnityEngine.Events.UnityAction onClick, float fontSize)
+    {
+        Button b = UIFactory.CreateButton(parent, $"Btn_{label}", label, color, onClick, fontSize);
+        b.gameObject.AddComponent<LayoutElement>().preferredWidth = width;
+        return b;
+    }
+
+    private void UpdateTopBar()
+    {
+        NetworkTelemetry t = NetworkTelemetry.Instance;
+        for (int i = 0; i < Stats.Count && i < _statTexts.Count; i++)
+        {
+            _statTexts[i].text = FormatStat(Stats[i], t);
+        }
+
+        if (_speedText != null)
+        {
+            if (t.IsPaused)
+            {
+                _speedText.text = $"<color={UIFactory.HexWarn}><b>PAUSED</b></color>";
+                if (_pauseBtnText != null) _pauseBtnText.text = "<b>►</b>";
+            }
+            else
+            {
+                float speed = t.CurrentSpeedMultiplier;
+                string hex = speed > 1f ? UIFactory.HexAccent : speed < 1f ? UIFactory.HexMuted : UIFactory.HexGood;
+                _speedText.text = $"<color={hex}><b>{speed:0.#}x</b></color>";
+                if (_pauseBtnText != null) _pauseBtnText.text = "<b>||</b>";
+            }
+        }
+    }
+
+    private static string Chip(string label, string value, string hex, string sub = null)
+    {
+        string subStr = string.IsNullOrEmpty(sub) ? "" : $" {sub}";
+        return $"<size=11><color={UIFactory.HexDim}>{label.ToUpper()}</color></size>\n<color={hex}><b>{value}</b></color>{subStr}";
+    }
+
+    private string FormatStat(HudStatEntry stat, NetworkTelemetry t)
+    {
+        switch (stat.Type)
+        {
+            case HudStatType.Budget:
+                {
+                    if (t.IsSandbox) return Chip(stat.Label, "∞", UIFactory.HexGood);
+                    string hex = t.Budget >= 200f ? UIFactory.HexGood : t.Budget >= 0f ? UIFactory.HexWarn : UIFactory.HexBad;
+                    float net = t.NetIncomePerMinute;
+                    string netHex = net >= 0f ? UIFactory.HexGood : UIFactory.HexBad;
+                    string sign = net >= 0f ? "+" : "-";
+                    return Chip(stat.Label, $"${t.Budget:N0}", hex, $"<size=12><color={netHex}>{sign}${Mathf.Abs(net):N0}/m</color></size>");
+                }
+            case HudStatType.RPS:
+                return Chip(stat.Label, $"{t.CurrentRPS:F0}", UIFactory.HexAccent, $"<size=12><color={UIFactory.HexDim}>req/s</color></size>");
+            case HudStatType.Goodput:
+                {
+                    float target = CampaignManager.Instance != null && CampaignManager.Instance.IsCampaign
+                        ? CampaignManager.Instance.CurrentLevel.TargetGoodputPercentage : 80f;
+                    string hex = t.GoodputPercentage >= target ? UIFactory.HexGood
+                               : t.GoodputPercentage >= target - 20f ? UIFactory.HexWarn : UIFactory.HexBad;
+                    return Chip(stat.Label, $"{t.GoodputPercentage:F1}%", hex);
+                }
+            case HudStatType.Reputation:
+                {
+                    string hex = t.Reputation >= 70f ? "#22D3EE" : t.Reputation >= 35f ? UIFactory.HexWarn : UIFactory.HexBad;
+                    return Chip(stat.Label, $"{t.Reputation:F0}%", hex);
+                }
+            case HudStatType.Drops:
+                {
+                    string hex = t.TotalRequestsDropped > 0 ? "#FB923C" : UIFactory.HexDim;
+                    string sub = t.TotalRequestsThrottled > 0 ? $"<size=12><color={UIFactory.HexDim}>+{t.TotalRequestsThrottled} 429</color></size>" : null;
+                    return Chip(stat.Label, $"{t.TotalRequestsDropped:N0}", hex, sub);
+                }
+            case HudStatType.Breaches:
+                {
+                    string hex = t.TotalBreaches > 0 ? UIFactory.HexBad : UIFactory.HexDim;
+                    string sub = t.TotalBlocked > 0 ? $"<size=12><color={UIFactory.HexGood}>{t.TotalBlocked} blocked</color></size>" : null;
+                    return Chip(stat.Label, $"{t.TotalBreaches}", hex, sub);
+                }
+            default:
+                return Chip(stat.Label, "?", UIFactory.HexMuted);
+        }
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Phase / Wave Card
+    // ─────────────────────────────────────────────────
+
+    private void CreatePhaseCard(Transform root)
+    {
+        Image card = UIFactory.CreatePanel(root, "PhaseCard", UIFactory.Panel);
+        UIFactory.AddOutline(card, new Color(0.16f, 0.24f, 0.38f, 0.8f));
+        _phaseCard = card.gameObject;
+        UIFactory.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -TopBarHeight - 12f), new Vector2(380f, 76f));
+
+        _phaseTitle = UIFactory.CreateText(card.transform, "Title", "", 17f, TextAlignmentOptions.TopLeft);
+        UIFactory.Place(_phaseTitle.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(14f, -9f), new Vector2(-28f, 24f));
+
+        _phaseSub = UIFactory.CreateText(card.transform, "Sub", "", 13f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
+        UIFactory.Place(_phaseSub.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(14f, -33f), new Vector2(-28f, 20f));
+
+        Image barBg = UIFactory.CreatePanel(card.transform, "BarBg", UIFactory.PanelInset, true, false);
+        UIFactory.Place(barBg.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(14f, 10f), new Vector2(-28f, 7f));
+        barBg.sprite = UIFactory.RoundedSmallSprite;
+
+        _phaseBarFill = UIFactory.CreatePanel(barBg.transform, "Fill", UIFactory.Accent, true, false);
+        _phaseBarFill.sprite = UIFactory.RoundedSmallSprite;
+        RectTransform frt = _phaseBarFill.rectTransform;
+        frt.anchorMin = Vector2.zero;
+        frt.anchorMax = new Vector2(0f, 1f);
+        frt.pivot = new Vector2(0f, 0.5f);
+        frt.offsetMin = Vector2.zero;
+        frt.offsetMax = Vector2.zero;
+
+        _startNowBtn = UIFactory.CreateButton(card.transform, "StartNow", "START ►", new Color(0.05f, 0.45f, 0.30f, 1f),
+            () => WaveManager.Instance?.StartTrafficNow(), 13f);
+        UIFactory.Place((RectTransform)_startNowBtn.transform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12f, -10f), new Vector2(96f, 30f));
+    }
+
+    private void SetPhaseBar(float fill, Color color)
+    {
+        if (_phaseBarFill == null) return;
+        RectTransform rt = _phaseBarFill.rectTransform;
+        rt.anchorMax = new Vector2(Mathf.Clamp01(fill), 1f);
+        _phaseBarFill.color = color;
+        _phaseBarFill.enabled = fill > 0.001f;
+    }
+
+    private void UpdatePhaseCard()
+    {
+        if (_phaseCard == null) return;
+        WaveManager wm = WaveManager.Instance;
+        CampaignManager cm = CampaignManager.Instance;
+
+        if (wm == null)
+        {
+            _phaseCard.SetActive(false);
+            return;
+        }
+
+        bool prep = wm.IsGracePeriod;
+        _startNowBtn.gameObject.SetActive(prep);
+
+        if (prep)
+        {
+            float remaining = wm.GraceTimeRemaining;
+            _phaseTitle.text = $"<color={UIFactory.HexWarn}><b>PREPARATION</b></color>";
+            _phaseSub.text = $"Build your network — traffic in <color={UIFactory.HexText}><b>{remaining:F0}s</b></color>";
+            SetPhaseBar(1f - remaining / Mathf.Max(0.01f, wm.GracePeriodSeconds), UIFactory.Amber);
+            return;
+        }
+
+        if (cm != null && cm.CurrentMode == GameMode.Sandbox)
+        {
+            _phaseTitle.text = "<color=#C084FC><b>SANDBOX</b></color>";
+            _phaseSub.text = "Unlimited budget · no defeat · experiment freely";
+            SetPhaseBar(0f, UIFactory.Violet);
+            return;
+        }
+
+        if (cm != null && cm.IsCampaign)
+        {
+            CampaignLevel lvl = cm.CurrentLevel;
+            int min = Mathf.FloorToInt(cm.LevelElapsedTime / 60f), sec = Mathf.FloorToInt(cm.LevelElapsedTime % 60f);
+            _phaseTitle.text = $"<color={UIFactory.HexGood}><b>LIVE TRAFFIC</b></color>  <color={UIFactory.HexDim}><size=80%>{min:00}:{sec:00}</size></color>";
+            _phaseSub.text = $"{lvl.RequestsPerSecond:0.#} req/s per generator · fixed profile";
+            float progress = lvl.TargetSuccessfulRequests > 0 ? (float)cm.SuccessfulRequests / lvl.TargetSuccessfulRequests : 0f;
+            SetPhaseBar(progress, UIFactory.Emerald);
+            return;
+        }
+
+        // Survival waves
+        string diffHex = wm.DifficultyMultiplier < 1.75f ? UIFactory.HexGood : wm.DifficultyMultiplier < 2.5f ? UIFactory.HexWarn : UIFactory.HexBad;
+        float toNext = Mathf.Max(0f, wm.WaveDurationSeconds - wm.WaveTimer);
+        _phaseTitle.text = $"<color={UIFactory.HexText}><b>WAVE {wm.CurrentWave}</b></color>  <color={diffHex}><size=80%>x{wm.DifficultyMultiplier:F2} traffic</size></color>";
+        _phaseSub.text = $"Attacks {wm.CurrentMaliciousWeight * 100f:F0}% · next wave in <color={UIFactory.HexText}>{toNext:F0}s</color>";
+        SetPhaseBar(wm.WaveProgress, UIFactory.Accent);
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Campaign Objectives
+    // ─────────────────────────────────────────────────
+
+    private void CreateObjectiveCard(Transform root)
+    {
+        Image card = UIFactory.CreatePanel(root, "ObjectiveCard", UIFactory.Panel);
+        UIFactory.AddOutline(card, new Color(0.16f, 0.24f, 0.38f, 0.8f));
+        _objectiveCard = card.gameObject;
+        UIFactory.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -TopBarHeight - 98f), new Vector2(380f, 10f));
+
+        VerticalLayoutGroup vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(14, 14, 10, 12);
+        vlg.childControlHeight = true;
+        vlg.childControlWidth = true;
+        vlg.childForceExpandHeight = false;
+        ContentSizeFitter fit = card.gameObject.AddComponent<ContentSizeFitter>();
+        fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        _objectiveText = UIFactory.CreateText(card.transform, "Text", "", 14f, TextAlignmentOptions.TopLeft);
+        _objectiveText.lineSpacing = 8f;
+
+        _objectiveCard.SetActive(CampaignManager.Instance != null && CampaignManager.Instance.IsCampaign);
+    }
+
+    private static string ObjectiveLine(bool met, string label, string value, bool failed = false)
+    {
+        string icon = failed ? $"<color={UIFactory.HexBad}>×</color>" : met ? $"<color={UIFactory.HexGood}>√</color>" : $"<color={UIFactory.HexDim}>○</color>";
+        string hex = failed ? UIFactory.HexBad : met ? UIFactory.HexGood : UIFactory.HexText;
+        return $"\n{icon}  <color={UIFactory.HexMuted}>{label}</color>  <color={hex}><b>{value}</b></color>";
+    }
+
+    private void UpdateObjectiveCard()
+    {
+        if (_objectiveCard == null) return;
+        CampaignManager cm = CampaignManager.Instance;
+        if (cm == null || !cm.IsCampaign || IsEndScreenShown)
+        {
+            if (_objectiveCard.activeSelf) _objectiveCard.SetActive(false);
+            return;
+        }
+        if (!_objectiveCard.activeSelf) _objectiveCard.SetActive(true);
+
+        CampaignLevel lvl = cm.CurrentLevel;
+        NetworkTelemetry t = NetworkTelemetry.Instance;
+        float goodput = t != null ? t.GoodputPercentage : 100f;
+
+        var sb = new System.Text.StringBuilder(512);
+        sb.Append($"<color={UIFactory.HexAccent}><b>MISSION</b></color>  <color={UIFactory.HexText}>{lvl.LevelTitle}</color>");
+        sb.Append(ObjectiveLine(cm.SuccessfulRequests >= lvl.TargetSuccessfulRequests, "Serve requests", $"{cm.SuccessfulRequests} / {lvl.TargetSuccessfulRequests}"));
+        if (lvl.TargetBlockedAttacks > 0)
+            sb.Append(ObjectiveLine(cm.BlockedAttacks >= lvl.TargetBlockedAttacks, "Block attacks", $"{cm.BlockedAttacks} / {lvl.TargetBlockedAttacks}"));
+        sb.Append(ObjectiveLine(goodput >= lvl.TargetGoodputPercentage, "Goodput", $"{goodput:F1}% ≥ {lvl.TargetGoodputPercentage:F0}%"));
+        if (lvl.TargetBudget > 0f && t != null)
+            sb.Append(ObjectiveLine(t.Budget >= lvl.TargetBudget, "Budget", $"${t.Budget:N0} / ${lvl.TargetBudget:N0}"));
+        bool breachOk = cm.Breaches <= lvl.MaxAllowedBreaches;
+        sb.Append(ObjectiveLine(breachOk, "Breaches", $"{cm.Breaches} / {lvl.MaxAllowedBreaches} max", !breachOk));
+        if (lvl.TimeLimitSeconds > 0f)
+        {
+            float remaining = Mathf.Max(0f, lvl.TimeLimitSeconds - cm.LevelElapsedTime);
+            sb.Append(ObjectiveLine(true, "Time left", $"{remaining:F0}s", remaining < 15f));
+        }
+        _objectiveText.text = sb.ToString();
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Traffic Sparkline + Legend
+    // ─────────────────────────────────────────────────
+
+    private void CreateTrafficCard(Transform root)
+    {
+        Image card = UIFactory.CreatePanel(root, "TrafficCard", UIFactory.Panel);
+        UIFactory.AddOutline(card, new Color(0.16f, 0.24f, 0.38f, 0.8f));
+        _trafficCard = card.gameObject;
+        const float width = 300f;
+        UIFactory.Place(card.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -TopBarHeight - 12f), new Vector2(width, 176f));
+
+        _trafficHeader = UIFactory.CreateText(card.transform, "Header", "", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
+        UIFactory.Place(_trafficHeader.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(-24f, 20f));
+
+        RectTransform spark = UIFactory.CreateRect("Spark", card.transform);
+        UIFactory.Place(spark, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(12f, -28f), new Vector2(-24f, SparkHeight));
+        Image sparkBg = spark.gameObject.AddComponent<Image>();
+        sparkBg.color = UIFactory.PanelInset;
+        sparkBg.raycastTarget = false;
+
+        _sparkBars = new Image[SparkBarCount];
+        float barW = (width - 24f) / SparkBarCount;
+        for (int i = 0; i < SparkBarCount; i++)
+        {
+            Image bar = UIFactory.CreatePanel(spark, $"Bar_{i}", UIFactory.Accent, false, false);
+            RectTransform brt = bar.rectTransform;
+            brt.anchorMin = Vector2.zero;
+            brt.anchorMax = Vector2.zero;
+            brt.pivot = Vector2.zero;
+            brt.anchoredPosition = new Vector2(i * barW, 0f);
+            brt.sizeDelta = new Vector2(Mathf.Max(1f, barW - 1f), 1f);
+            _sparkBars[i] = bar;
+        }
+
+        // Legend: request type colors (packets on the cables use these)
+        RectTransform legend = UIFactory.CreateRect("Legend", card.transform);
+        UIFactory.Place(legend, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(12f, -80f), new Vector2(-24f, 90f));
+        GridLayoutGroup grid = legend.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2((width - 24f) / 2f, 20f);
+        grid.spacing = Vector2.zero;
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 2;
+
+        foreach (RequestType type in RequestTypeInfo.All)
+        {
+            RectTransform item = UIFactory.CreateRect($"Legend_{type}", legend);
+            UIFactory.CreateDot(item, "Dot", RequestTypeInfo.GetColor(type), 10f).rectTransform.anchoredPosition = new Vector2(-62f, 0f);
+            string reward = type == RequestType.Malicious ? "attack" : $"${RequestTypeInfo.GetReward(type):0.00}";
+            TextMeshProUGUI txt = UIFactory.CreateText(item, "Label",
+                $"{type}  <color={UIFactory.HexDim}><size=85%>{reward}</size></color>", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
+            UIFactory.Fill(txt.rectTransform, 18f, 0f, 0f, 0f);
+            RectTransform dot = (RectTransform)item.Find("Dot");
+            dot.anchorMin = dot.anchorMax = new Vector2(0f, 0.5f);
+            dot.pivot = new Vector2(0f, 0.5f);
+            dot.anchoredPosition = new Vector2(2f, 0f);
+        }
+
+        int rows = Mathf.CeilToInt(RequestTypeInfo.All.Length / 2f);
+        card.rectTransform.sizeDelta = new Vector2(width, 86f + rows * 20f + 6f);
+    }
+
+    private void UpdateTrafficCard()
+    {
+        NetworkTelemetry t = NetworkTelemetry.Instance;
+        if (_sparkBars == null || t == null) return;
+
+        float[] history = t.RpsHistory;
+        int latest = t.RpsHistoryIndex;
+        float max = 1f;
+        for (int i = 0; i < history.Length; i++) max = Mathf.Max(max, history[i]);
+
+        for (int i = 0; i < SparkBarCount && i < history.Length; i++)
+        {
+            int idx = (latest + 1 + i) % history.Length;
+            float h = Mathf.Max(1f, history[idx] / max * (SparkHeight - 2f));
+            RectTransform brt = _sparkBars[i].rectTransform;
+            brt.sizeDelta = new Vector2(brt.sizeDelta.x, h);
+            float recency = (float)i / SparkBarCount;
+            _sparkBars[i].color = Color.Lerp(new Color(0.15f, 0.40f, 0.60f, 0.35f), new Color(0.22f, 0.82f, 1f, 0.95f), recency);
+        }
+
+        _trafficHeader.text = $"<b>INGRESS</b> · last 60s   <color={UIFactory.HexText}>{t.CurrentRPS:F0}</color> now   <color={UIFactory.HexDim}>peak {t.PeakRPS:F0}</color>";
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Alerts (stacked toasts)
+    // ─────────────────────────────────────────────────
+
+    private void CreateAlertStack(Transform root)
+    {
+        _alertStack = UIFactory.CreateRect("AlertStack", root);
+        UIFactory.Place(_alertStack, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -TopBarHeight - 12f), new Vector2(620f, 200f));
+        VerticalLayoutGroup vlg = _alertStack.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing = 6f;
+        vlg.childAlignment = TextAnchor.UpperCenter;
+        vlg.childControlWidth = false;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = false;
+        vlg.childForceExpandHeight = false;
+    }
+
+    /// <summary>Shows a toast notification. Repeated messages are merged (×N).</summary>
+    public void ShowAlert(string message, AlertType type = AlertType.Warning)
+    {
+        if (_alertStack == null || string.IsNullOrEmpty(message)) return;
+
+        foreach (var existing in _toasts)
+        {
+            if (existing.Message == message && existing.Obj != null)
+            {
+                existing.Count++;
+                existing.Life = ToastLife;
+                existing.Text.text = FormatToast(message, type, existing.Count);
+                return;
+            }
+        }
+
+        if (_toasts.Count >= MaxToasts)
+        {
+            Destroy(_toasts[0].Obj);
+            _toasts.RemoveAt(0);
+        }
+
+        Color bg = type switch
+        {
+            AlertType.Danger => new Color(0.22f, 0.05f, 0.07f, 0.96f),
+            AlertType.Warning => new Color(0.20f, 0.13f, 0.03f, 0.96f),
+            AlertType.Success => new Color(0.03f, 0.17f, 0.11f, 0.96f),
+            _ => new Color(0.04f, 0.10f, 0.19f, 0.96f)
+        };
+        Color stripe = type switch
+        {
+            AlertType.Danger => UIFactory.Rose,
+            AlertType.Warning => UIFactory.Amber,
+            AlertType.Success => UIFactory.Emerald,
+            _ => UIFactory.Accent
+        };
+
+        Image panel = UIFactory.CreatePanel(_alertStack, "Toast", bg, true, false);
+        panel.rectTransform.sizeDelta = new Vector2(600f, 38f);
+        UIFactory.AddOutline(panel, new Color(stripe.r, stripe.g, stripe.b, 0.5f));
+        HorizontalLayoutGroup h = panel.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.padding = new RectOffset(16, 16, 9, 9);
+        h.childControlHeight = true;
+        h.childControlWidth = true;
+        h.childForceExpandWidth = true;
+        CanvasGroup cg = panel.gameObject.AddComponent<CanvasGroup>();
+        cg.blocksRaycasts = false;
+
+        TextMeshProUGUI txt = UIFactory.CreateText(panel.transform, "Text", FormatToast(message, type, 1), 15f, TextAlignmentOptions.Center);
+
+        _toasts.Add(new Toast { Obj = panel.gameObject, Group = cg, Text = txt, Message = message, Count = 1, Life = ToastLife });
+    }
+
+    private static string FormatToast(string message, AlertType type, int count)
+    {
+        string hex = type switch
+        {
+            AlertType.Danger => "#FCA5A5",
+            AlertType.Warning => "#FCD34D",
+            AlertType.Success => "#6EE7B7",
+            _ => "#BAE6FD"
+        };
+        string countStr = count > 1 ? $"  <color={UIFactory.HexMuted}>×{count}</color>" : "";
+        return $"<color={hex}><b>{message}</b></color>{countStr}";
+    }
+
+    private void UpdateToasts()
+    {
+        for (int i = _toasts.Count - 1; i >= 0; i--)
+        {
+            Toast t = _toasts[i];
+            if (t.Obj == null) { _toasts.RemoveAt(i); continue; }
+            t.Life -= Time.unscaledDeltaTime;
+            t.Group.alpha = Mathf.Clamp01(t.Life / 0.4f);
+            if (t.Life <= 0f)
+            {
+                Destroy(t.Obj);
+                _toasts.RemoveAt(i);
+            }
+        }
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Node Inspector
+    // ─────────────────────────────────────────────────
+
+    private void CreateNodeInspector(Transform root)
+    {
+        Image panel = UIFactory.CreatePanel(root, "NodeInspector", UIFactory.Panel);
+        UIFactory.AddOutline(panel, new Color(0.22f, 0.74f, 0.97f, 0.45f));
+        _inspectorPanel = panel.gameObject;
+        UIFactory.Place(panel.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-16f, DockHeight + 56f), new Vector2(360f, 10f));
+
+        VerticalLayoutGroup vlg = panel.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(16, 16, 12, 14);
+        vlg.spacing = 8f;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+        ContentSizeFitter fit = panel.gameObject.AddComponent<ContentSizeFitter>();
+        fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        // Header with close button
+        RectTransform header = UIFactory.CreateRect("Header", panel.transform);
+        header.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+        _inspTitle = UIFactory.CreateText(header, "Title", "", 18f, TextAlignmentOptions.MidlineLeft);
+        _inspTitle.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Fill(_inspTitle.rectTransform, 0f, 0f, 34f, 0f);
+        Button close = UIFactory.CreateButton(header, "Close", "×", new Color(0.12f, 0.16f, 0.26f, 1f),
+            () => NodePlacementManager.Instance?.ClearSelection(), 18f);
+        UIFactory.Place((RectTransform)close.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), Vector2.zero, new Vector2(28f, 28f));
+
+        _inspDesc = UIFactory.CreateText(panel.transform, "Desc", "", 13f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
+
+        // Queue bar
+        RectTransform queueRow = UIFactory.CreateRect("QueueRow", panel.transform);
+        queueRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 20f;
+        _inspQueueText = UIFactory.CreateText(queueRow, "QueueLabel", "", 13f, TextAlignmentOptions.MidlineLeft);
+        UIFactory.Place(_inspQueueText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(118f, 0f));
+        Image qBg = UIFactory.CreatePanel(queueRow, "QueueBg", UIFactory.PanelInset, true, false);
+        qBg.sprite = UIFactory.RoundedSmallSprite;
+        UIFactory.Fill(qBg.rectTransform, 122f, 6f, 0f, 6f);
+        _inspQueueFill = UIFactory.CreatePanel(qBg.transform, "Fill", UIFactory.Emerald, true, false);
+        _inspQueueFill.sprite = UIFactory.RoundedSmallSprite;
+        RectTransform qf = _inspQueueFill.rectTransform;
+        qf.anchorMin = Vector2.zero;
+        qf.anchorMax = new Vector2(0f, 1f);
+        qf.offsetMin = Vector2.zero;
+        qf.offsetMax = Vector2.zero;
+
+        _inspStats = UIFactory.CreateText(panel.transform, "Stats", "", 13.5f, TextAlignmentOptions.TopLeft);
+        _inspStats.lineSpacing = 6f;
+
+        // Buttons
+        RectTransform btnRow = UIFactory.CreateRect("Buttons", panel.transform);
+        btnRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
+        HorizontalLayoutGroup bh = btnRow.gameObject.AddComponent<HorizontalLayoutGroup>();
+        bh.spacing = 6f;
+        bh.childControlWidth = true;
+        bh.childControlHeight = true;
+        bh.childForceExpandWidth = true;
+        bh.childForceExpandHeight = true;
+
+        _inspUpgradeBtn = UIFactory.CreateButton(btnRow, "Upgrade", "UPGRADE", new Color(0.07f, 0.32f, 0.55f, 1f),
+            () => NodePlacementManager.Instance?.UpgradeSelectedNode(), 12f);
+        _inspDisconnectBtn = UIFactory.CreateButton(btnRow, "Disconnect", "UNWIRE", new Color(0.16f, 0.20f, 0.30f, 1f),
+            () => NodePlacementManager.Instance?.DisconnectSelectedNode(), 12f);
+        _inspSellBtn = UIFactory.CreateButton(btnRow, "Sell", "SELL", new Color(0.42f, 0.10f, 0.14f, 1f),
+            () => NodePlacementManager.Instance?.SellSelectedNode(), 12f);
+
+        _inspectorPanel.SetActive(false);
+    }
+
+    public void ShowNodeInspector(BaseNode node)
+    {
+        _inspectedNode = node;
+        if (_inspectorPanel == null) return;
+        _inspectorPanel.SetActive(node != null);
+        UpdateNodeInspector();
+    }
+
+    public void UpdateNodeInspector()
+    {
+        if (_inspectorPanel == null || !_inspectorPanel.activeSelf) return;
+        BaseNode n = _inspectedNode;
+        if (n == null)
+        {
+            HideNodeInspector();
+            return;
+        }
+
+        string tier = n.PurchaseCost > 0 ? $"  <color={UIFactory.HexGold}><size=75%>TIER {n.Tier}</size></color>" : "";
+        _inspTitle.text = $"<color={UIFactory.Hex(n.NodeColor)}><b>{n.NodeName}</b></color>{tier}";
+        _inspDesc.text = $"<color={UIFactory.HexDim}><size=85%>{n.Category.ToString().ToUpper()}</size></color>  {n.Description}";
+
+        bool isGen = n is TrafficGeneratorNode;
+        _inspQueueText.transform.parent.gameObject.SetActive(!isGen);
+        if (!isGen)
+        {
+            Color load = UIFactory.LoadColor(n.QueueFill);
+            _inspQueueText.text = $"<color={UIFactory.HexMuted}>Queue</color> <b>{n.CurrentQueueCount}/{n.MaxQueueCapacity}</b>";
+            _inspQueueFill.rectTransform.anchorMax = new Vector2(n.QueueFill, 1f);
+            _inspQueueFill.color = load;
+            _inspQueueFill.enabled = n.QueueFill > 0.001f;
+        }
+
+        var sb = new System.Text.StringBuilder(512);
+        string m = UIFactory.HexMuted;
+        if (isGen)
+        {
+            var gen = (TrafficGeneratorNode)n;
+            sb.Append($"<color={m}>Emitting</color> <b>{gen.RequestsPerSecond:F1} req/s</b>");
+            sb.Append($"   <color={m}>Attacks</color> <b>{gen.MaliciousChance * 100f:F0}%</b>");
         }
         else
         {
-            string color = speed > 1f ? "#38BDF8" : "#10B981";
-            _speedText.text = $"<color={color}>{speed:F1}x</color>";
-            if (_pauseBtnText != null) _pauseBtnText.text = "||";
-        }
-    }
-
-    // ─── Wave Indicator ──────────────────────────────
-
-    private void CreateWaveIndicator(Canvas canvas)
-    {
-        GameObject obj = new GameObject("WaveIndicator", typeof(RectTransform));
-        obj.transform.SetParent(canvas.transform, false);
-        _waveIndicatorObj = obj;
-        RectTransform rt = obj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 1f);
-        rt.anchorMax = new Vector2(0f, 1f);
-        rt.pivot = new Vector2(0f, 1f);
-        rt.anchoredPosition = new Vector2(20f, -60f);
-        rt.sizeDelta = new Vector2(320f, 36f);
-
-        _waveIndicatorText = Instantiate(StatTextTemplate, obj.transform);
-        _waveIndicatorText.gameObject.SetActive(true);
-        _waveIndicatorText.fontSize = 14f;
-        _waveIndicatorText.alignment = TextAlignmentOptions.MidlineLeft;
-        _waveIndicatorText.raycastTarget = false;
-        RectTransform trt = _waveIndicatorText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-    }
-
-    private void UpdateWaveIndicator()
-    {
-        if (_waveIndicatorText == null) return;
-
-        if (WaveManager.Instance == null)
-        {
-            _waveIndicatorText.text = "<color=#475569>Wave Inactive</color>";
-            return;
+            sb.Append($"<color={m}>Throughput</color> <b>{n.ProcessingRatePerSecond:F1}/s</b>");
+            if (n.PurchaseCost > 0) sb.Append($"   <color={m}>Upkeep</color> <b>${n.GetCurrentUpkeepPerMinute():F0}/min</b>");
+            sb.Append($"\n<color={m}>Served</color> <color={UIFactory.HexGood}><b>{n.TotalCompleted:N0}</b></color>");
+            sb.Append($"   <color={m}>Routed</color> <b>{n.TotalForwarded:N0}</b>");
+            sb.Append($"   <color={m}>Dropped</color> <color={(n.TotalDropped > 0 ? "#FB923C" : UIFactory.HexDim)}><b>{n.TotalDropped:N0}</b></color>");
+            if (n.TotalBlocked > 0 || n.Category == NodeCategory.Security)
+                sb.Append($"\n<color={m}>Blocked</color> <color={UIFactory.HexGood}><b>{n.TotalBlocked:N0}</b></color>");
+            if (n.TotalBreaches > 0)
+                sb.Append($"   <color={m}>Breaches</color> <color={UIFactory.HexBad}><b>{n.TotalBreaches}</b></color>");
         }
 
-        if (WaveManager.Instance.IsGracePeriod || WaveManager.Instance.CurrentWave == 0)
+        // Outputs
+        if (n.IsTerminal)
         {
-            _waveIndicatorText.text = $"<color=#F59E0B>WARMING UP</color>  <color=#94A3B8>Wave 1 in</color> <color=#38BDF8><b>{WaveManager.Instance.GraceTimeRemaining:F0}s</b></color>";
-            return;
+            sb.Append($"\n<color={m}>Outputs</color> <color={UIFactory.HexDim}>terminal — completes requests</color>");
         }
-
-        int wave = WaveManager.Instance.CurrentWave;
-        float progress = WaveManager.Instance.WaveProgress;
-        float difficulty = WaveManager.Instance.DifficultyMultiplier;
-
-        // Build progress bar: █░ characters
-        int filled = Mathf.RoundToInt(progress * 10f);
-        string bar = "";
-        for (int i = 0; i < 10; i++)
-            bar += i < filled ? "<color=#38BDF8>█</color>" : "<color=#1E293B>█</color>";
-
-        string diffColor = difficulty < 2f ? "#10B981" : difficulty < 3f ? "#F59E0B" : "#EF4444";
-        _waveIndicatorText.text = $"<color=#94A3B8>WAVE</color> <color=#E2E8F0><b>{wave}</b></color>  {bar}  <color={diffColor}>x{difficulty:F1}</color>";
-    }
-
-    // ─── RPS Sparkline ──────────────────────────────
-
-    private void CreateSparkline(Canvas canvas)
-    {
-        GameObject container = new GameObject("Sparkline", typeof(RectTransform), typeof(Image));
-        container.transform.SetParent(canvas.transform, false);
-        _sparklineObj = container;
-
-        RectTransform crt = container.GetComponent<RectTransform>();
-        crt.anchorMin = new Vector2(1f, 1f);
-        crt.anchorMax = new Vector2(1f, 1f);
-        crt.pivot = new Vector2(1f, 1f);
-        crt.anchoredPosition = new Vector2(-20f, -56f);
-        crt.sizeDelta = new Vector2(180f, 32f);
-
-        Image bg = container.GetComponent<Image>();
-        bg.color = new Color(0.03f, 0.05f, 0.10f, 0.70f);
-        bg.raycastTarget = false;
-
-        _sparklineBars = new Image[SparklineBarCount];
-        float barWidth = 180f / SparklineBarCount;
-
-        for (int i = 0; i < SparklineBarCount; i++)
+        else if (n.ValidOutputCount == 0)
         {
-            GameObject barObj = new GameObject($"Bar_{i}", typeof(RectTransform), typeof(Image));
-            barObj.transform.SetParent(container.transform, false);
-
-            RectTransform brt = barObj.GetComponent<RectTransform>();
-            brt.anchorMin = new Vector2(0f, 0f);
-            brt.anchorMax = new Vector2(0f, 0f);
-            brt.pivot = new Vector2(0f, 0f);
-            brt.anchoredPosition = new Vector2(i * barWidth, 1f);
-            brt.sizeDelta = new Vector2(barWidth - 0.5f, 1f); // Start tiny
-
-            Image barImg = barObj.GetComponent<Image>();
-            barImg.color = new Color(0.22f, 0.74f, 0.97f, 0.8f);
-            barImg.raycastTarget = false;
-            _sparklineBars[i] = barImg;
+            sb.Append($"\n<color={UIFactory.HexWarn}>No outputs. Click another node (or drag) to wire it.</color>");
         }
-    }
-
-    private void UpdateSparkline()
-    {
-        if (_sparklineBars == null || NetworkTelemetry.Instance == null) return;
-
-        float[] history = NetworkTelemetry.Instance.RpsHistory;
-        int latestIndex = NetworkTelemetry.Instance.RpsHistoryIndex;
-
-        // Find max for scaling
-        float maxRps = 1f;
-        for (int i = 0; i < history.Length; i++)
-            maxRps = Mathf.Max(maxRps, history[i]);
-
-        float maxBarHeight = 30f;
-
-        for (int i = 0; i < SparklineBarCount && i < history.Length; i++)
+        else
         {
-            // Read oldest to newest
-            int idx = (latestIndex + 1 + i) % history.Length;
-            float val = history[idx];
-            float normalizedHeight = (val / maxRps) * maxBarHeight;
-            normalizedHeight = Mathf.Max(1f, normalizedHeight);
-
-            RectTransform brt = _sparklineBars[i].rectTransform;
-            brt.sizeDelta = new Vector2(brt.sizeDelta.x, normalizedHeight);
-
-            // Color: dim for old, bright for recent
-            float recency = (float)i / SparklineBarCount;
-            _sparklineBars[i].color = Color.Lerp(
-                new Color(0.15f, 0.40f, 0.60f, 0.4f),
-                new Color(0.22f, 0.82f, 1f, 0.9f),
-                recency);
-        }
-    }
-
-    // ─── Top Menu Button ─────────────────────────────
-
-    private void CreateTopMenuButton(Canvas canvas)
-    {
-        _topMenuBtnObj = new GameObject("TopMenuButton", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
-        _topMenuBtnObj.transform.SetParent(canvas.transform, false);
-
-        RectTransform rt = _topMenuBtnObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(1f, 1f);
-        rt.anchorMax = new Vector2(1f, 1f);
-        rt.pivot = new Vector2(1f, 1f);
-        rt.anchoredPosition = new Vector2(-176f, -10f);
-        rt.sizeDelta = new Vector2(74f, 36f);
-
-        UnityEngine.UI.Image img = _topMenuBtnObj.GetComponent<UnityEngine.UI.Image>();
-        img.color = new Color(0.08f, 0.12f, 0.22f, 0.95f);
-        if (HudContainer != null && HudContainer.TryGetComponent<UnityEngine.UI.Image>(out var hImg) && hImg.sprite != null)
-        {
-            img.sprite = hImg.sprite;
-            img.type = UnityEngine.UI.Image.Type.Sliced;
-        }
-
-        UnityEngine.UI.Button btn = _topMenuBtnObj.GetComponent<UnityEngine.UI.Button>();
-        btn.onClick.AddListener(() =>
-        {
-            Time.timeScale = 1f;
-            if (CampaignManager.Instance != null)
-                CampaignManager.Instance.ReturnToMainMenu();
-            else
-                SceneManager.LoadScene("MainMenu");
-        });
-
-        TMP_Text btnText = Instantiate(StatTextTemplate, _topMenuBtnObj.transform);
-        btnText.gameObject.SetActive(true);
-        btnText.fontSize = 13f;
-        btnText.alignment = TextAlignmentOptions.Center;
-        btnText.text = "<color=#94A3B8><b>MENU</b></color>";
-        btnText.raycastTarget = false;
-
-        RectTransform trt = btnText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-    }
-
-    // ─── Campaign Objective Tracker ───────────────────
-
-    private void CreateObjectiveTracker(Canvas canvas)
-    {
-        _objectiveTrackerObj = new GameObject("ObjectiveTracker", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        _objectiveTrackerObj.transform.SetParent(canvas.transform, false);
-
-        RectTransform rt = _objectiveTrackerObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 1f);
-        rt.anchorMax = new Vector2(0f, 1f);
-        rt.pivot = new Vector2(0f, 1f);
-        rt.anchoredPosition = new Vector2(20f, -100f);
-        rt.sizeDelta = new Vector2(340f, 136f);
-
-        UnityEngine.UI.Image img = _objectiveTrackerObj.GetComponent<UnityEngine.UI.Image>();
-        img.color = new Color(0.03f, 0.05f, 0.10f, 0.92f);
-        if (HudContainer != null && HudContainer.TryGetComponent<UnityEngine.UI.Image>(out var hImg) && hImg.sprite != null)
-        {
-            img.sprite = hImg.sprite;
-            img.type = UnityEngine.UI.Image.Type.Sliced;
-        }
-
-        _objectiveTrackerText = Instantiate(StatTextTemplate, _objectiveTrackerObj.transform);
-        _objectiveTrackerText.gameObject.SetActive(true);
-        _objectiveTrackerText.fontSize = 13f;
-        _objectiveTrackerText.lineSpacing = 1.3f;
-        _objectiveTrackerText.alignment = TextAlignmentOptions.TopLeft;
-        _objectiveTrackerText.raycastTarget = false;
-
-        RectTransform trt = _objectiveTrackerText.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.offsetMin = new Vector2(14f, 10f);
-        trt.offsetMax = new Vector2(-14f, -12f);
-
-        bool isCampaign = CampaignManager.Instance != null && CampaignManager.Instance.CurrentMode == GameMode.Campaign;
-        _objectiveTrackerObj.SetActive(isCampaign);
-    }
-
-    private void UpdateObjectiveTracker()
-    {
-        if (_objectiveTrackerObj == null || _objectiveTrackerText == null) return;
-
-        if (CampaignManager.Instance == null || CampaignManager.Instance.CurrentMode != GameMode.Campaign || CampaignManager.Instance.CurrentLevel == null)
-        {
-            if (_objectiveTrackerObj.activeSelf) _objectiveTrackerObj.SetActive(false);
-            return;
-        }
-
-        if (!_objectiveTrackerObj.activeSelf) _objectiveTrackerObj.SetActive(true);
-
-        CampaignLevel lvl = CampaignManager.Instance.CurrentLevel;
-        NetworkTelemetry telem = NetworkTelemetry.Instance;
-        float currentGoodput = telem != null ? telem.GoodputPercentage : 100f;
-
-        string reqColor = CampaignManager.Instance.SuccessfulRequests >= lvl.TargetSuccessfulRequests ? "#10B981" : "#FACC15";
-        string goodputColor = currentGoodput >= lvl.TargetGoodputPercentage ? "#10B981" : "#EF4444";
-        string breachColor = CampaignManager.Instance.Breaches <= lvl.MaxAllowedBreaches ? "#38BDF8" : "#EF4444";
-
-        string blockLine = "";
-        if (lvl.TargetBlockedAttacks > 0)
-        {
-            string blockColor = CampaignManager.Instance.BlockedAttacks >= lvl.TargetBlockedAttacks ? "#10B981" : "#FACC15";
-            blockLine = $"\n• Block Attacks: <color={blockColor}><b>{CampaignManager.Instance.BlockedAttacks} / {lvl.TargetBlockedAttacks}</b></color>";
-        }
-
-        string timeLine = "";
-        if (lvl.TimeLimitSeconds > 0)
-        {
-            float remaining = Mathf.Max(0f, lvl.TimeLimitSeconds - CampaignManager.Instance.LevelElapsedTime);
-            string timeColor = remaining > 15f ? "#94A3B8" : "#EF4444";
-            timeLine = $"\n• Deadline: <color={timeColor}><b>{remaining:F0}s remaining</b></color>";
-        }
-
-        _objectiveTrackerText.text = $"<color=#00E5FF><b>MISSION: {lvl.LevelTitle.ToUpper()}</b></color>\n" +
-                                     $"• Serve Payloads: <color={reqColor}><b>{CampaignManager.Instance.SuccessfulRequests} / {lvl.TargetSuccessfulRequests}</b></color>" +
-                                     blockLine +
-                                     $"\n• Target Goodput: <color={goodputColor}><b>{currentGoodput:F1}% / {lvl.TargetGoodputPercentage:F0}%</b></color>\n" +
-                                     $"• Security Breaches: <color={breachColor}><b>{CampaignManager.Instance.Breaches} / {lvl.MaxAllowedBreaches} Max</b></color>" +
-                                     timeLine;
-    }
-
-    // ─── Campaign Victory Modal ───────────────────────
-
-    private void CreateVictoryModal(Canvas canvas)
-    {
-        _victoryModal = new GameObject("VictoryModal", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        _victoryModal.transform.SetParent(canvas.transform, false);
-
-        RectTransform modalRt = _victoryModal.GetComponent<RectTransform>();
-        modalRt.anchorMin = Vector2.zero;
-        modalRt.anchorMax = Vector2.one;
-        modalRt.sizeDelta = Vector2.zero;
-        modalRt.anchoredPosition = Vector2.zero;
-
-        UnityEngine.UI.Image backdrop = _victoryModal.GetComponent<UnityEngine.UI.Image>();
-        backdrop.color = new Color(0.02f, 0.03f, 0.06f, 0.95f);
-
-        // Center card
-        GameObject cardObj = new GameObject("VictoryCard", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        cardObj.transform.SetParent(_victoryModal.transform, false);
-
-        RectTransform cardRt = cardObj.GetComponent<RectTransform>();
-        cardRt.anchorMin = new Vector2(0.5f, 0.5f);
-        cardRt.anchorMax = new Vector2(0.5f, 0.5f);
-        cardRt.pivot = new Vector2(0.5f, 0.5f);
-        cardRt.sizeDelta = new Vector2(560f, 440f);
-
-        UnityEngine.UI.Image cardImg = cardObj.GetComponent<UnityEngine.UI.Image>();
-        cardImg.color = new Color(0.05f, 0.09f, 0.16f, 0.98f);
-        if (HudContainer != null && HudContainer.TryGetComponent<UnityEngine.UI.Image>(out var hImg) && hImg.sprite != null)
-        {
-            cardImg.sprite = hImg.sprite;
-            cardImg.type = UnityEngine.UI.Image.Type.Sliced;
-        }
-
-        // Header Title
-        GameObject headerObj = new GameObject("VictoryHeader", typeof(RectTransform));
-        headerObj.transform.SetParent(cardObj.transform, false);
-        RectTransform headRt = headerObj.GetComponent<RectTransform>();
-        headRt.anchorMin = new Vector2(0f, 1f);
-        headRt.anchorMax = new Vector2(1f, 1f);
-        headRt.pivot = new Vector2(0.5f, 1f);
-        headRt.anchoredPosition = new Vector2(0f, -22f);
-        headRt.sizeDelta = new Vector2(-40f, 40f);
-
-        _victoryTitleText = Instantiate(StatTextTemplate, headerObj.transform);
-        _victoryTitleText.gameObject.SetActive(true);
-        _victoryTitleText.fontSize = 22f;
-        _victoryTitleText.alignment = TextAlignmentOptions.Center;
-        _victoryTitleText.text = "<color=#10B981><b>★ MISSION ACCOMPLISHED ★</b></color>";
-        RectTransform htrt = _victoryTitleText.rectTransform;
-        htrt.anchorMin = Vector2.zero;
-        htrt.anchorMax = Vector2.one;
-        htrt.sizeDelta = Vector2.zero;
-        htrt.anchoredPosition = Vector2.zero;
-
-        // Stars Row Text
-        GameObject starsObj = new GameObject("StarsRow", typeof(RectTransform));
-        starsObj.transform.SetParent(cardObj.transform, false);
-        RectTransform starsRt = starsObj.GetComponent<RectTransform>();
-        starsRt.anchorMin = new Vector2(0f, 1f);
-        starsRt.anchorMax = new Vector2(1f, 1f);
-        starsRt.pivot = new Vector2(0.5f, 1f);
-        starsRt.anchoredPosition = new Vector2(0f, -66f);
-        starsRt.sizeDelta = new Vector2(-40f, 36f);
-
-        _victoryStarsText = Instantiate(StatTextTemplate, starsObj.transform);
-        _victoryStarsText.gameObject.SetActive(true);
-        _victoryStarsText.fontSize = 26f;
-        _victoryStarsText.alignment = TextAlignmentOptions.Center;
-        _victoryStarsText.text = "<color=#FACC15>★ ★ ★</color>";
-        RectTransform strt = _victoryStarsText.rectTransform;
-        strt.anchorMin = Vector2.zero;
-        strt.anchorMax = Vector2.one;
-        strt.sizeDelta = Vector2.zero;
-        strt.anchoredPosition = Vector2.zero;
-
-        // Stats Text
-        GameObject statsObj = new GameObject("StatsDetails", typeof(RectTransform));
-        statsObj.transform.SetParent(cardObj.transform, false);
-        RectTransform sRt = statsObj.GetComponent<RectTransform>();
-        sRt.anchorMin = new Vector2(0f, 1f);
-        sRt.anchorMax = new Vector2(1f, 1f);
-        sRt.pivot = new Vector2(0.5f, 1f);
-        sRt.anchoredPosition = new Vector2(0f, -112f);
-        sRt.sizeDelta = new Vector2(-60f, 190f);
-
-        _victoryStatsText = Instantiate(StatTextTemplate, statsObj.transform);
-        _victoryStatsText.gameObject.SetActive(true);
-        _victoryStatsText.fontSize = 13.5f;
-        _victoryStatsText.alignment = TextAlignmentOptions.TopLeft;
-        _victoryStatsText.lineSpacing = 16f;
-        RectTransform vstrt = _victoryStatsText.rectTransform;
-        vstrt.anchorMin = Vector2.zero;
-        vstrt.anchorMax = Vector2.one;
-        vstrt.sizeDelta = Vector2.zero;
-        vstrt.anchoredPosition = Vector2.zero;
-
-        // Buttons Container
-        GameObject btnRowObj = new GameObject("ButtonRow", typeof(RectTransform));
-        btnRowObj.transform.SetParent(cardObj.transform, false);
-        RectTransform brRt = btnRowObj.GetComponent<RectTransform>();
-        brRt.anchorMin = new Vector2(0.5f, 0f);
-        brRt.anchorMax = new Vector2(0.5f, 0f);
-        brRt.pivot = new Vector2(0.5f, 0f);
-        brRt.anchoredPosition = new Vector2(0f, 22f);
-        brRt.sizeDelta = new Vector2(500f, 44f);
-
-        // Next Level Button
-        CreateModalButton(btnRowObj.transform, "NEXT LEVEL", new Vector2(-170f, 0f), new Vector2(150f, 44f), new Color(0.06f, 0.45f, 0.28f, 1f), cardImg.sprite, () =>
-        {
-            Time.timeScale = 1f;
-            CampaignManager.Instance?.StartNextLevel();
-        });
-
-        // Replay Button
-        CreateModalButton(btnRowObj.transform, "REPLAY", new Vector2(0f, 0f), new Vector2(150f, 44f), new Color(0.12f, 0.30f, 0.52f, 1f), cardImg.sprite, () =>
-        {
-            Time.timeScale = 1f;
-            CampaignManager.Instance?.RestartCurrentLevel();
-        });
-
-        // Main Menu Button
-        CreateModalButton(btnRowObj.transform, "MAIN MENU", new Vector2(170f, 0f), new Vector2(150f, 44f), new Color(0.20f, 0.16f, 0.28f, 1f), cardImg.sprite, () =>
-        {
-            Time.timeScale = 1f;
-            CampaignManager.Instance?.ReturnToMainMenu();
-        });
-
-        _victoryModal.SetActive(false);
-    }
-
-    private UnityEngine.UI.Button CreateModalButton(Transform parent, string label, Vector2 pos, Vector2 size, Color bgColor, Sprite sprite, UnityEngine.Events.UnityAction onClick)
-    {
-        GameObject btnObj = new GameObject(label + "Btn", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
-        btnObj.transform.SetParent(parent, false);
-
-        RectTransform rt = btnObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.anchoredPosition = pos;
-        rt.sizeDelta = size;
-
-        UnityEngine.UI.Image img = btnObj.GetComponent<UnityEngine.UI.Image>();
-        img.color = bgColor;
-        if (sprite != null) { img.sprite = sprite; img.type = UnityEngine.UI.Image.Type.Sliced; }
-
-        UnityEngine.UI.Button btn = btnObj.GetComponent<UnityEngine.UI.Button>();
-        btn.onClick.AddListener(onClick);
-
-        TMP_Text txt = Instantiate(StatTextTemplate, btnObj.transform);
-        txt.gameObject.SetActive(true);
-        txt.fontSize = 12.5f;
-        txt.alignment = TextAlignmentOptions.Center;
-        txt.text = $"<b>{label}</b>";
-        txt.raycastTarget = false;
-
-        RectTransform trt = txt.rectTransform;
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-        trt.anchoredPosition = Vector2.zero;
-
-        return btn;
-    }
-
-    public void ShowVictoryModal(string title, int stars, int completed, float goodput, float time)
-    {
-        if (_victoryModal == null) return;
-        Time.timeScale = 0f;
-        _victoryModal.SetActive(true);
-        _victoryModal.transform.SetAsLastSibling();
-
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
-
-        if (_dockContainerObj != null) _dockContainerObj.SetActive(false);
-        if (_dockLabelObj != null) _dockLabelObj.SetActive(false);
-        if (_controlsHintObj != null) _controlsHintObj.SetActive(false);
-        if (_speedControlsObj != null) _speedControlsObj.SetActive(false);
-        if (_topMenuBtnObj != null) _topMenuBtnObj.SetActive(false);
-        if (_inspectorPanel != null) _inspectorPanel.SetActive(false);
-        if (_objectiveTrackerObj != null) _objectiveTrackerObj.SetActive(false);
-        if (_waveIndicatorObj != null) _waveIndicatorObj.SetActive(false);
-        if (_sparklineObj != null) _sparklineObj.SetActive(false);
-        if (HudContainer != null) HudContainer.gameObject.SetActive(false);
-
-        if (_victoryTitleText != null)
-        {
-            _victoryTitleText.text = $"<color=#10B981><b>★ {title.ToUpper()} COMPLETED! ★</b></color>";
-        }
-
-        if (_victoryStarsText != null)
-        {
-            string starStr = "";
-            for (int i = 0; i < 3; i++)
+            sb.Append($"\n<color={m}>Outputs</color> ");
+            int shown = 0;
+            foreach (var o in n.OutputNodes)
             {
-                starStr += i < stars ? "<color=#FACC15>★</color> " : "<color=#334155>★</color> ";
+                if (o == null) continue;
+                if (shown > 0) sb.Append(", ");
+                if (shown >= 4) { sb.Append($"+{n.ValidOutputCount - shown} more"); break; }
+                sb.Append($"<color={UIFactory.Hex(o.NodeColor)}>{o.NodeName}</color>");
+                shown++;
             }
-            _victoryStarsText.text = starStr.TrimEnd();
         }
 
-        if (_victoryStatsText != null)
+        if (n.TryGetComponent<CircuitBreaker>(out var cb))
         {
-            int min = Mathf.FloorToInt(time / 60f);
-            int sec = Mathf.FloorToInt(time % 60f);
-            string starDesc = stars == 3 ? "<color=#10B981>Exceptional Architecture (3/3 Stars)</color>"
-                            : stars == 2 ? "<color=#38BDF8>Solid Performance (2/3 Stars)</color>"
-                            : "<color=#FACC15>Objective Passed (1/3 Stars)</color>";
+            string hex = cb.State == BreakerState.Closed ? UIFactory.HexGood : cb.State == BreakerState.HalfOpen ? UIFactory.HexWarn : UIFactory.HexBad;
+            sb.Append($"\n<color={m}>Circuit breaker</color> <color={hex}><b>{cb.State.ToString().ToUpper()}</b></color> <color={UIFactory.HexDim}>(trips {cb.TripCount})</color>");
+        }
+        if (n.TryGetComponent<AutoScaler>(out var scaler) && !scaler.IsReplica)
+        {
+            string status = scaler.AutoScalingEnabled
+                ? $"<color={UIFactory.HexAccent}><b>ON</b></color> <color={UIFactory.HexDim}>{scaler.ActiveReplicaCount}/{scaler.MaxReplicas} instances</color>"
+                : $"<color={UIFactory.HexDim}>OFF</color>";
+            sb.Append($"\n<color={m}>Auto-scaling</color> {status}");
+        }
+        _inspStats.text = sb.ToString();
 
-            _victoryStatsText.text = $"<color=#94A3B8>Performance Assessment:</color> <b>{starDesc}</b>\n" +
-                                     $"<color=#94A3B8>Total Reqs Served:</color> <b>{completed:N0}</b>\n" +
-                                     $"<color=#94A3B8>Final Goodput SLA:</color> <color=#10B981><b>{goodput:F1}%</b></color>\n" +
-                                     $"<color=#94A3B8>Completion Time:</color> <b>{min:00}:{sec:00}</b>\n" +
-                                     $"<color=#94A3B8>Infrastructure Integrity:</color> <color=#10B981>100% OPERATIONAL</color>";
+        // Buttons
+        bool owned = n.PurchaseCost > 0;
+        _inspUpgradeBtn.gameObject.SetActive(owned);
+        if (owned)
+        {
+            TextMeshProUGUI ul = UIFactory.GetLabel(_inspUpgradeBtn);
+            if (n.CanUpgrade)
+            {
+                bool afford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= n.UpgradeCost;
+                _inspUpgradeBtn.interactable = afford;
+                ul.text = $"<b>UPGRADE T{n.Tier + 1}</b> <size=85%>${n.UpgradeCost:N0}</size>";
+            }
+            else
+            {
+                _inspUpgradeBtn.interactable = false;
+                ul.text = "<b>MAX TIER</b>";
+            }
+        }
+
+        _inspDisconnectBtn.gameObject.SetActive(n.ValidOutputCount > 0);
+        UIFactory.GetLabel(_inspSellBtn).text = n.SellRefund > 0f ? $"<b>SELL</b> <size=85%>+${n.SellRefund:N0}</size>" : "<b>REMOVE</b>";
+    }
+
+    public void HideNodeInspector()
+    {
+        _inspectedNode = null;
+        if (_inspectorPanel != null) _inspectorPanel.SetActive(false);
+    }
+
+    /// <summary>Called after placement, wiring, selling or undo.</summary>
+    public void NotifyTopologyChanged()
+    {
+        UpdateNodeInspector();
+        _slowTimer = 0f;
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Build Dock
+    // ─────────────────────────────────────────────────
+
+    private void CreateBuildDock(Transform root)
+    {
+        RectTransform dockRoot = UIFactory.CreateRect("BuildDock", root);
+        _dockRoot = dockRoot.gameObject;
+        UIFactory.Place(dockRoot, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(0f, DockHeight + 44f));
+
+        // Header row: coach hint (left) + key hints (right)
+        _coachText = UIFactory.CreateText(dockRoot, "Coach", "", 15f, TextAlignmentOptions.MidlineLeft);
+        _coachText.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Place(_coachText.rectTransform, new Vector2(0f, 1f), new Vector2(0.6f, 1f), new Vector2(0f, 1f), new Vector2(24f, 0f), new Vector2(0f, 36f));
+
+        TextMeshProUGUI keys = UIFactory.CreateText(dockRoot, "Keys",
+            $"<color={UIFactory.HexMuted}>WASD</color> pan  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>Wheel</color> zoom  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>F</color> fit  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>Space</color> pause  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>H</color> help",
+            13f, TextAlignmentOptions.MidlineRight, UIFactory.TextDim);
+        keys.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Place(keys.rectTransform, new Vector2(0.5f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, 0f), new Vector2(0f, 36f));
+
+        // Dock panel
+        Image dock = UIFactory.CreatePanel(dockRoot, "Dock", new Color(0.025f, 0.038f, 0.072f, 0.95f));
+        UIFactory.AddOutline(dock, new Color(0.16f, 0.24f, 0.38f, 0.8f));
+        // Stretch with the screen (140px side margins at 1920 wide); the slots scroll when they don't fit.
+        UIFactory.Place(dock.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(-280f, DockHeight));
+
+        Button left = UIFactory.CreateButton(dock.transform, "ScrollLeft", "‹", new Color(0.07f, 0.12f, 0.21f, 1f), () => ScrollDock(-0.25f), 24f);
+        UIFactory.Place((RectTransform)left.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(28f, DockHeight - 16f));
+        Button right = UIFactory.CreateButton(dock.transform, "ScrollRight", "›", new Color(0.07f, 0.12f, 0.21f, 1f), () => ScrollDock(0.25f), 24f);
+        UIFactory.Place((RectTransform)right.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(28f, DockHeight - 16f));
+
+        RectTransform viewport = UIFactory.CreateRect("Viewport", dock.transform);
+        UIFactory.Fill(viewport, 42f, 8f, 42f, 8f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        Image vpHit = viewport.gameObject.AddComponent<Image>();
+        vpHit.color = new Color(0f, 0f, 0f, 0f); // makes the empty viewport receive scroll events
+
+        _dockScroll = viewport.gameObject.AddComponent<ScrollRect>();
+        _dockScroll.horizontal = true;
+        _dockScroll.vertical = false;
+        _dockScroll.movementType = ScrollRect.MovementType.Clamped;
+        _dockScroll.scrollSensitivity = 30f;
+        _dockScroll.inertia = true;
+
+        RectTransform content = UIFactory.CreateRect("Content", viewport);
+        content.anchorMin = new Vector2(0f, 0f);
+        content.anchorMax = new Vector2(0f, 1f);
+        content.pivot = new Vector2(0f, 0.5f);
+        content.sizeDelta = Vector2.zero;
+        HorizontalLayoutGroup hlg = content.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hlg.spacing = 8f;
+        hlg.padding = new RectOffset(2, 2, 0, 0);
+        hlg.childAlignment = TextAnchor.MiddleLeft;
+        hlg.childControlWidth = false;
+        hlg.childControlHeight = true;
+        hlg.childForceExpandWidth = false;
+        hlg.childForceExpandHeight = true;
+        ContentSizeFitter csf = content.gameObject.AddComponent<ContentSizeFitter>();
+        csf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        _dockScroll.viewport = viewport;
+        _dockScroll.content = content;
+
+        _dockSlots.Clear();
+        for (int i = 0; i < Catalog.Length; i++)
+        {
+            CreateDockSlot(content, i);
+        }
+        RefreshDockAffordability();
+    }
+
+    private void CreateDockSlot(Transform content, int index)
+    {
+        var (key, name, hex, icon) = Catalog[index];
+        bool allowed = CampaignManager.Instance == null || CampaignManager.Instance.IsNodeAllowed(index);
+        float cost = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetCostForIndex(index) : 0f;
+        ColorUtility.TryParseHtmlString(hex, out Color accent);
+
+        Image bg = UIFactory.CreatePanel(content, $"Slot_{key}", allowed ? SlotColor : SlotLockedColor);
+        bg.rectTransform.sizeDelta = new Vector2(104f, 0f);
+        Button btn = bg.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        ColorBlock cb = btn.colors;
+        cb.normalColor = Color.white;
+        cb.highlightedColor = new Color(1.5f, 1.5f, 1.6f, 1f);
+        cb.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+        cb.selectedColor = Color.white;
+        cb.disabledColor = new Color(0.7f, 0.7f, 0.7f, 0.8f);
+        cb.colorMultiplier = 1.6f;
+        btn.colors = cb;
+        Navigation nav = btn.navigation;
+        nav.mode = Navigation.Mode.None;
+        btn.navigation = nav;
+        btn.interactable = allowed;
+        int slotIndex = index;
+        btn.onClick.AddListener(() => NodePlacementManager.Instance?.SelectNodeToPlace(slotIndex));
+
+        Image accentBar = UIFactory.CreatePanel(bg.transform, "Accent", allowed ? accent : new Color(0.2f, 0.25f, 0.35f, 0.6f), false, false);
+        UIFactory.Place(accentBar.rectTransform, new Vector2(0.15f, 1f), new Vector2(0.85f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1f), new Vector2(0f, 3f));
+
+        TextMeshProUGUI txt = UIFactory.CreateText(bg.transform, "Label", "", 13f, TextAlignmentOptions.Center);
+        txt.lineSpacing = 4f;
+        UIFactory.Fill(txt.rectTransform, 4f, 4f, 4f, 8f);
+
+        // Hover tooltip with the service description
+        string desc = null;
+        GameObject prefab = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetPrefabByIndex(index) : null;
+        if (prefab != null && prefab.TryGetComponent<BaseNode>(out var pn)) desc = pn.Description;
+        if (string.IsNullOrEmpty(desc)) desc = FallbackDescriptions[index];
+        string fullName = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetNodeNameByIndex(index) : name;
+        string tip = $"<color={hex}><b>{fullName}</b></color>  <color={UIFactory.HexDim}>[{key}]</color>\n<size=90%><color={UIFactory.HexMuted}>{desc}</color></size>" +
+                     (allowed ? $"\n<color={UIFactory.HexGold}>{(cost > 0 ? $"${cost:N0}" : "Free")}</color>" : $"\n<color={UIFactory.HexBad}>Locked in this level</color>");
+
+        EventTrigger trigger = bg.gameObject.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(tip));
+        var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+        exit.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(null));
+        trigger.triggers.Add(enter);
+        trigger.triggers.Add(exit);
+
+        // EventTrigger swallows scroll events; forward them to the dock.
+        var scroll = new EventTrigger.Entry { eventID = EventTriggerType.Scroll };
+        scroll.callback.AddListener(data => _dockScroll?.OnScroll((PointerEventData)data));
+        trigger.triggers.Add(scroll);
+
+        _dockSlots.Add(new DockSlot { Index = index, Background = bg, Button = btn, Text = txt, Accent = accentBar, Allowed = allowed, Cost = cost });
+    }
+
+    private void ScrollDock(float delta)
+    {
+        if (_dockScroll == null) return;
+        _dockScroll.horizontalNormalizedPosition = Mathf.Clamp01(_dockScroll.horizontalNormalizedPosition + delta);
+    }
+
+    private void RefreshDockAffordability()
+    {
+        float budget = NetworkTelemetry.Instance != null ? NetworkTelemetry.Instance.Budget : float.MaxValue;
+        foreach (var s in _dockSlots)
+        {
+            var (key, name, hex, icon) = Catalog[s.Index];
+            if (!s.Allowed)
+            {
+                s.Text.text = $"<color=#475569><size=115%><b>{icon}</b></size></color>\n<color=#64748B><b>{name}</b></color>\n<size=85%><color={UIFactory.HexBad}>LOCKED</color></size>";
+                continue;
+            }
+
+            bool affordable = budget >= s.Cost;
+            string costStr = s.Cost > 0 ? $"${s.Cost:N0}" : "FREE";
+            string costHex = affordable ? (s.Cost > 0 ? UIFactory.HexGold : UIFactory.HexGood) : UIFactory.HexBad;
+            string nameHex = affordable ? "#F1F5F9" : "#94A3B8";
+            s.Text.text = $"<color={hex}><size=115%><b>{icon}</b></size></color>\n<color={nameHex}><b>{name}</b></color>\n<size=85%><color={UIFactory.HexDim}>{key}</color>  <color={costHex}>{costStr}</color></size>";
+
+            if (affordable != s.LastAffordable)
+            {
+                s.LastAffordable = affordable;
+                if (s.Index != _activeDockIndex) s.Background.color = affordable ? SlotColor : new Color(0.05f, 0.06f, 0.10f, 0.9f);
+            }
         }
     }
 
-    // ─── Environment Setup ───────────────────────────
+    /// <summary>Highlights the armed dock slot. Pass -1 to reset.</summary>
+    public void SetActiveDockSlot(int activeIndex)
+    {
+        _activeDockIndex = activeIndex;
+        foreach (var s in _dockSlots)
+        {
+            if (!s.Allowed) continue;
+            bool active = s.Index == activeIndex;
+            s.Background.color = active ? SlotActiveColor : (s.LastAffordable ? SlotColor : new Color(0.05f, 0.06f, 0.10f, 0.9f));
+            s.Background.transform.localScale = active ? new Vector3(1.04f, 1.04f, 1f) : Vector3.one;
+        }
 
-    /// <summary>
-    /// Sets up dark cyber atmosphere: skybox color, fog, and ambient lighting.
-    /// </summary>
+        // Keep the armed slot visible inside the scroll view.
+        if (_dockScroll != null && activeIndex >= 0 && _dockSlots.Count > 1)
+        {
+            RectTransform content = _dockScroll.content;
+            RectTransform viewport = _dockScroll.viewport;
+            float contentW = content.rect.width, viewW = viewport.rect.width;
+            if (contentW > viewW)
+            {
+                float slotX = activeIndex * (104f + 8f);
+                float current = _dockScroll.horizontalNormalizedPosition * (contentW - viewW);
+                if (slotX < current || slotX + 104f > current + viewW)
+                    _dockScroll.horizontalNormalizedPosition = Mathf.Clamp01((slotX - viewW / 2f + 52f) / (contentW - viewW));
+            }
+        }
+        _slowTimer = 0f;
+    }
+
+    /// <summary>Context-sensitive one-line guidance above the dock.</summary>
+    private void UpdateCoachHint()
+    {
+        if (_coachText == null) return;
+        NodePlacementManager npm = NodePlacementManager.Instance;
+        string a = UIFactory.HexAccent;
+
+        if (npm != null && npm.ArmedIndex >= 0)
+        {
+            _coachText.text = $"<color={a}><b>Placing {npm.GetNodeNameByIndex(npm.ArmedIndex)}</b></color>  <color={UIFactory.HexMuted}>Click the grid · Shift+Click to place several · Right-click / Esc to cancel</color>";
+            return;
+        }
+        if (npm != null && npm.SelectedNode != null)
+        {
+            _coachText.text = $"<color={a}><b>{npm.SelectedNode.NodeName} selected</b></color>  <color={UIFactory.HexMuted}>Click another node to wire it · Del to sell · Esc to deselect</color>";
+            return;
+        }
+
+        bool hasGen = false, genWired = false, hasOther = false;
+        foreach (var n in BaseNode.AllNodes)
+        {
+            if (n == null) continue;
+            if (n is TrafficGeneratorNode) { hasGen = true; if (n.ValidOutputCount > 0) genWired = true; }
+            else hasOther = true;
+        }
+
+        if (!hasGen)
+            _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 1</b></color>  <color={UIFactory.HexText}>Place a <b>Traffic Generator</b> (key 1, free) — it's where requests come from.</color>";
+        else if (!hasOther)
+            _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 2</b></color>  <color={UIFactory.HexText}>Deploy services that can serve requests, e.g. <b>Compute</b> + <b>Storage</b>.</color>";
+        else if (!genWired)
+            _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 3</b></color>  <color={UIFactory.HexText}>Wire it up: <b>drag</b> from the generator onto a service (or click one, then the other).</color>";
+        else if (WaveManager.Instance != null && WaveManager.Instance.IsGracePeriod)
+            _coachText.text = $"<color={UIFactory.HexGood}><b>Ready?</b></color>  <color={UIFactory.HexText}>Press <b>START</b> (top-left) to open the floodgates, or keep building.</color>";
+        else
+            _coachText.text = $"<color={UIFactory.HexDim}>Hover a node for details · Right-click for actions · Ctrl+Z to undo recent changes</color>";
+    }
+
+    // ─────────────────────────────────────────────────
+    //  Environment
+    // ─────────────────────────────────────────────────
+
+    /// <summary>Dark "datacenter at night" atmosphere: clear color, fog, ambient.</summary>
     private void SetupEnvironment()
     {
-        // Dark navy skybox / clear color
         if (Camera.main != null)
         {
             Camera.main.clearFlags = CameraClearFlags.SolidColor;
             Camera.main.backgroundColor = new Color(0.012f, 0.024f, 0.055f, 1f);
         }
 
-        // Dark atmospheric fog
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Exponential;
         RenderSettings.fogDensity = 0.012f;
         RenderSettings.fogColor = new Color(0.02f, 0.04f, 0.08f, 1f);
 
-        // Dim ambient for darker feel — nodes' own colors pop more
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         RenderSettings.ambientLight = new Color(0.12f, 0.14f, 0.20f, 1f);
     }

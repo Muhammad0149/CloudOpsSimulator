@@ -1,14 +1,21 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
 /// Physicalized datacenter network cable linking two nodes.
-/// Renders a solid, high-definition catenary curve in vibrant cyber-cyan with zero Z-fighting,
-/// realistic surface-mounted transceiver plugs, and guided packet paths.
+/// Renders a catenary curve that shifts cyan → amber → red with downstream load,
+/// surface-mounted transceiver plugs, and exposes its curve so traffic packets
+/// travel exactly along the wire.
+/// All cables are tracked in a registry keyed by (from, to).
 /// </summary>
 public class CableLink : MonoBehaviour
 {
     public BaseNode FromNode { get; private set; }
     public BaseNode ToNode { get; private set; }
+
+    private static readonly Dictionary<(BaseNode, BaseNode), CableLink> _registry = new Dictionary<(BaseNode, BaseNode), CableLink>();
+    private static readonly List<CableLink> _scratch = new List<CableLink>();
+    private static Transform _root;
 
     private LineRenderer _cableLine;
     private GameObject _plugSource;
@@ -19,13 +26,97 @@ public class CableLink : MonoBehaviour
     private Vector3 _endPort;
     private float _sagAmount = 0.18f;
 
+    // ─── Registry API ────────────────────────────────
+
+    /// <summary>Creates (or returns the existing) cable between two nodes.</summary>
+    public static CableLink Create(BaseNode fromNode, BaseNode toNode)
+    {
+        if (fromNode == null || toNode == null) return null;
+        if (_registry.TryGetValue((fromNode, toNode), out var existing) && existing != null) return existing;
+
+        if (_root == null)
+        {
+            _root = new GameObject("Cables").transform;
+        }
+
+        GameObject cableObj = new GameObject($"Cable_{fromNode.NodeName}_to_{toNode.NodeName}");
+        cableObj.transform.SetParent(_root, false);
+        CableLink cable = cableObj.AddComponent<CableLink>();
+        cable.Initialize(fromNode, toNode);
+        return cable;
+    }
+
+    public static CableLink Find(BaseNode fromNode, BaseNode toNode)
+    {
+        if (fromNode == null || toNode == null) return null;
+        return _registry.TryGetValue((fromNode, toNode), out var c) && c != null ? c : null;
+    }
+
+    public static void DestroyCable(BaseNode fromNode, BaseNode toNode)
+    {
+        CableLink c = Find(fromNode, toNode);
+        if (c != null)
+        {
+            _registry.Remove((fromNode, toNode));
+            Destroy(c.gameObject);
+        }
+    }
+
+    /// <summary>Destroys every cable attached to a node (both directions).</summary>
+    public static void DestroyCablesFor(BaseNode node)
+    {
+        _scratch.Clear();
+        foreach (var kv in _registry)
+        {
+            if (kv.Value != null && (kv.Value.FromNode == node || kv.Value.ToNode == node)) _scratch.Add(kv.Value);
+        }
+        foreach (var c in _scratch)
+        {
+            _registry.Remove((c.FromNode, c.ToNode));
+            Destroy(c.gameObject);
+        }
+        _scratch.Clear();
+    }
+
+    /// <summary>
+    /// Point on the cable between two nodes at progress t. Falls back to a
+    /// computed curve when no physical cable exists.
+    /// </summary>
+    public static Vector3 GetPathPoint(BaseNode fromNode, BaseNode toNode, float t)
+    {
+        CableLink c = Find(fromNode, toNode);
+        if (c != null) return c.Evaluate(t);
+        Vector3 a = fromNode != null ? fromNode.transform.position : Vector3.zero;
+        Vector3 b = toNode != null ? toNode.transform.position : a;
+        return EvaluateCurve(a, b, t);
+    }
+
+    // ─── Instance ────────────────────────────────────
+
     public void Initialize(BaseNode fromNode, BaseNode toNode, Material customMaterial = null)
     {
         FromNode = fromNode;
         ToNode = toNode;
+        _registry[(fromNode, toNode)] = this;
+        BuildCableVisuals(customMaterial);
+    }
 
-        transform.SetParent(fromNode.transform, true);
-        BuildCableVisuals();
+    /// <summary>Point on this cable's curve (0 = source port, 1 = target port).</summary>
+    public Vector3 Evaluate(float t) => SampleCurvePoints(_startPort, _endPort, _sagAmount, Mathf.Clamp01(t));
+
+    private void OnDestroy()
+    {
+        // Purge this cable (and any dead entries) from the registry.
+        List<(BaseNode, BaseNode)> dead = null;
+        foreach (var kv in _registry)
+        {
+            if (ReferenceEquals(kv.Value, this) || kv.Value == null)
+            {
+                dead ??= new List<(BaseNode, BaseNode)>();
+                dead.Add(kv.Key);
+            }
+        }
+        if (dead != null) foreach (var k in dead) _registry.Remove(k);
     }
 
     private void Update()
@@ -37,37 +128,26 @@ public class CableLink : MonoBehaviour
             return;
         }
 
+        if (_cableLine == null) return;
+
         // Cable color shifts based on downstream node load
-        if (_cableLine != null)
-        {
-            float fill = ToNode.MaxQueueCapacity > 0
-                ? (float)ToNode.CurrentQueueCount / ToNode.MaxQueueCapacity
-                : 0f;
-            fill = Mathf.Clamp01(fill);
+        float fill = ToNode.QueueFill;
+        Color baseColor;
+        if (fill < 0.5f)
+            baseColor = Color.Lerp(new Color(0.22f, 0.82f, 1f, 1f), new Color(0.96f, 0.80f, 0.08f, 1f), fill * 2f);
+        else
+            baseColor = Color.Lerp(new Color(0.96f, 0.80f, 0.08f, 1f), new Color(0.94f, 0.27f, 0.27f, 1f), (fill - 0.5f) * 2f);
 
-            // Base color: cyan → amber → red based on load
-            Color baseColor;
-            if (fill < 0.5f)
-                baseColor = Color.Lerp(
-                    new Color(0.22f, 0.82f, 1f, 1f),    // Cyber Cyan
-                    new Color(0.96f, 0.80f, 0.08f, 1f), // Amber
-                    fill * 2f);
-            else
-                baseColor = Color.Lerp(
-                    new Color(0.96f, 0.80f, 0.08f, 1f), // Amber
-                    new Color(0.94f, 0.27f, 0.27f, 1f), // Red
-                    (fill - 0.5f) * 2f);
+        float pulseSpeed = 3.5f + fill * 4f;
+        float pulse = 0.88f + Mathf.Sin(Time.unscaledTime * pulseSpeed) * 0.12f;
 
-            // Pulse speed increases with load
-            float pulseSpeed = 3.5f + fill * 4f;
-            float pulse = 0.88f + Mathf.Sin(Time.time * pulseSpeed) * 0.12f;
-
-            _cableLine.startColor = baseColor * pulse;
-            _cableLine.endColor = baseColor * pulse * 0.92f;
-        }
+        Color c = baseColor * pulse;
+        c.a = 1f;
+        _cableLine.startColor = c;
+        _cableLine.endColor = new Color(c.r * 0.92f, c.g * 0.92f, c.b * 0.92f, 1f);
     }
 
-    private void BuildCableVisuals()
+    private void BuildCableVisuals(Material customMaterial)
     {
         _startPort = GetPortPosition(FromNode, ToNode.transform.position);
         _endPort = GetPortPosition(ToNode, FromNode.transform.position);
@@ -78,12 +158,10 @@ public class CableLink : MonoBehaviour
         horizDir.Normalize();
 
         float dist = Vector3.Distance(_startPort, _endPort);
-        // Moderate sag proportional to distance, with a strict floor clearance of at least 0.22f
         float minPortY = Mathf.Min(_startPort.y, _endPort.y);
         float maxAllowedSag = Mathf.Max(0.04f, minPortY - 0.22f);
         _sagAmount = Mathf.Clamp(dist * 0.055f, 0.04f, maxAllowedSag);
 
-        // Precompute multi-segment curve points
         Vector3[] curvePoints = new Vector3[SegmentCount];
         for (int i = 0; i < SegmentCount; i++)
         {
@@ -91,15 +169,10 @@ public class CableLink : MonoBehaviour
             curvePoints[i] = SampleCurvePoints(_startPort, _endPort, _sagAmount, t);
         }
 
-        Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
-        if (unlitShader == null) unlitShader = Shader.Find("Sprites/Default");
-
-        // 1. Hardware Transceiver Plugs on node surface
         Quaternion plugRot = Quaternion.LookRotation(horizDir, Vector3.up);
-        _plugSource = CreatePlug("Plug_Source", _startPort, plugRot, new Color(0.15f, 0.85f, 0.45f)); // Green LED on sender
-        _plugTarget = CreatePlug("Plug_Target", _endPort, plugRot, new Color(0.25f, 0.80f, 1f));     // Cyan LED on receiver
+        _plugSource = CreatePlug("Plug_Source", _startPort, plugRot, new Color(0.15f, 0.85f, 0.45f));
+        _plugTarget = CreatePlug("Plug_Target", _endPort, plugRot, new Color(0.25f, 0.80f, 1f));
 
-        // 2. Single Solid High-Definition Cyber Cable (Zero Z-Fighting)
         _cableLine = gameObject.AddComponent<LineRenderer>();
         _cableLine.useWorldSpace = true;
         _cableLine.positionCount = SegmentCount;
@@ -111,17 +184,13 @@ public class CableLink : MonoBehaviour
         _cableLine.numCornerVertices = 6;
         _cableLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         _cableLine.receiveShadows = false;
-
-        Material cableMat = new Material(unlitShader);
-        cableMat.color = new Color(0.22f, 0.82f, 1f, 1f); // Vibrant Cyber Cyan #38BDF8
-        _cableLine.material = cableMat;
+        _cableLine.material = customMaterial != null ? customMaterial : UIFactory.UnlitMaterial;
         _cableLine.startColor = new Color(0.22f, 0.82f, 1f, 1f);
         _cableLine.endColor = new Color(0.15f, 0.70f, 0.95f, 1f);
     }
 
     /// <summary>
-    /// Computes the exact surface contact point on any node shape (Sphere, Cube, Cylinder, or Thin Wall)
-    /// facing the target node.
+    /// Computes the surface contact point on any node shape facing the target node.
     /// </summary>
     public static Vector3 GetPortPosition(BaseNode node, Vector3 targetPos)
     {
@@ -130,11 +199,9 @@ public class CableLink : MonoBehaviour
         Collider col = node.GetComponent<Collider>();
         Vector3 port;
 
-        if (col != null)
+        if (col != null && col.enabled)
         {
-            // ClosestPoint finds the exact boundary on any 3D collider surface
-            port = col.ClosestPoint(targetPos);
-            // Place port at standard rack height (just below upper face)
+            port = col.ClosestPoint(new Vector3(targetPos.x, node.transform.position.y, targetPos.z));
             port.y = node.transform.position.y + 0.15f;
         }
         else
@@ -142,14 +209,18 @@ public class CableLink : MonoBehaviour
             Vector3 diff = (targetPos - node.transform.position);
             diff.y = 0f;
             if (diff.sqrMagnitude < 0.001f) diff = Vector3.forward;
-            port = node.transform.position + Vector3.up * 0.65f + diff.normalized * 0.5f;
+            port = node.transform.position + Vector3.up * 0.15f + diff.normalized * 0.5f;
         }
 
         return port;
     }
 
+    private static MaterialPropertyBlock _plugBlock;
+
     private GameObject CreatePlug(string name, Vector3 position, Quaternion rotation, Color ledColor)
     {
+        _plugBlock ??= new MaterialPropertyBlock();
+
         GameObject plug = GameObject.CreatePrimitive(PrimitiveType.Cube);
         plug.name = name;
         plug.transform.SetParent(transform, true);
@@ -157,21 +228,20 @@ public class CableLink : MonoBehaviour
         plug.transform.rotation = rotation;
         plug.transform.localScale = new Vector3(0.16f, 0.16f, 0.20f);
 
-        // Strip collider so raycasting is never blocked
         Collider col = plug.GetComponent<Collider>();
         if (col != null) Destroy(col);
 
         Renderer rend = plug.GetComponent<Renderer>();
         if (rend != null)
         {
-            Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (unlitShader == null) unlitShader = Shader.Find("Sprites/Default");
-            Material plugMat = new Material(unlitShader);
-            plugMat.color = new Color(0.12f, 0.16f, 0.22f); // Dark graphite chassis
-            rend.material = plugMat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Color chassis = new Color(0.12f, 0.16f, 0.22f);
+            _plugBlock.Clear();
+            _plugBlock.SetColor("_BaseColor", chassis);
+            _plugBlock.SetColor("_Color", chassis);
+            rend.SetPropertyBlock(_plugBlock);
         }
 
-        // Tiny illuminated LED status indicator
         GameObject led = GameObject.CreatePrimitive(PrimitiveType.Cube);
         led.name = "LED";
         led.transform.SetParent(plug.transform, false);
@@ -183,19 +253,19 @@ public class CableLink : MonoBehaviour
         Renderer ledRend = led.GetComponent<Renderer>();
         if (ledRend != null)
         {
-            Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (unlitShader == null) unlitShader = Shader.Find("Sprites/Default");
-            Material ledMat = new Material(unlitShader);
-            ledMat.color = ledColor;
-            ledRend.material = ledMat;
+            ledRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _plugBlock.Clear();
+            _plugBlock.SetColor("_BaseColor", ledColor);
+            _plugBlock.SetColor("_Color", ledColor);
+            _plugBlock.SetColor("_EmissionColor", ledColor * 2f);
+            ledRend.SetPropertyBlock(_plugBlock);
         }
 
         return plug;
     }
 
     /// <summary>
-    /// Computes the exact 3D point on the catenary curve between two nodes at progress t (0 to 1).
-    /// Used by TrafficVisualizer so payload packets glide along the physical wire.
+    /// Approximate curve between two node centres (used when no cable exists).
     /// </summary>
     public static Vector3 EvaluateCurve(Vector3 startNodePos, Vector3 endNodePos, float t)
     {
@@ -204,8 +274,8 @@ public class CableLink : MonoBehaviour
         if (horizDir.sqrMagnitude < 0.001f) horizDir = Vector3.forward;
         horizDir.Normalize();
 
-        Vector3 pStart = startNodePos + Vector3.up * 0.65f + horizDir * 0.5f;
-        Vector3 pEnd = endNodePos + Vector3.up * 0.65f - horizDir * 0.5f;
+        Vector3 pStart = startNodePos + Vector3.up * 0.15f + horizDir * 0.5f;
+        Vector3 pEnd = endNodePos + Vector3.up * 0.15f - horizDir * 0.5f;
 
         float dist = Vector3.Distance(pStart, pEnd);
         float minPortY = Mathf.Min(pStart.y, pEnd.y);
@@ -218,7 +288,7 @@ public class CableLink : MonoBehaviour
     private static Vector3 SampleCurvePoints(Vector3 pStart, Vector3 pEnd, float sag, float t)
     {
         Vector3 pt = Vector3.Lerp(pStart, pEnd, t);
-        // Parabolic catenary sag formula: 4 * t * (1 - t) peaks at t = 0.5
+        // Parabolic sag: 4 * t * (1 - t) peaks at t = 0.5
         float ySag = sag * 4f * t * (1f - t);
         pt.y = Mathf.Max(0.22f, pt.y - ySag);
         return pt;

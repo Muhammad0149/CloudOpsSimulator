@@ -1,14 +1,16 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
 using TMPro;
 
 /// <summary>
-/// Controls the Main Menu scene UI: Mode selection (Campaign, Survival, Sandbox),
-/// Campaign Level selection modal with persistent star ratings, and the Architecture Guide.
-/// Supports both pre-built scene UI and procedural generation on Awake/Start.
+/// Controls the Main Menu scene UI: mode selection (Campaign, Survival, Sandbox),
+/// the campaign level select (driven by CampaignManager.Levels, with star ratings
+/// and progressive unlocking) and the architecture guide.
+/// The whole menu is rebuilt procedurally when the scene starts, so any UI baked
+/// into the scene file is replaced by the current design.
 /// </summary>
-[ExecuteAlways]
 public class MainMenuManager : MonoBehaviour
 {
     [Header("UI References (Auto-Detected / Built if null)")]
@@ -18,583 +20,408 @@ public class MainMenuManager : MonoBehaviour
 
     private GameObject _levelSelectModal;
     private GameObject _guideModal;
-    private TMP_FontAsset _defaultFont;
-    private bool _isInitialized = false;
+    private TextMeshProUGUI _campaignProgressText;
 
-    private void Awake()
-    {
-        Initialize();
-    }
+    private static readonly string[] GeneratedRoots = { "MainMenuRoot", "LevelSelectModal", "GuideModal" };
 
     private void Start()
     {
-        Initialize();
+        Time.timeScale = 1f;
+        EnsureCampaignManager();
+        EnsureEventSystem();
+
+        if (MainCanvas == null) MainCanvas = GetComponentInParent<Canvas>();
+        if (MainCanvas == null) MainCanvas = FindAnyObjectByType<Canvas>();
+        if (MainCanvas == null)
+        {
+            Debug.LogWarning("[MENU] No Canvas found for the main menu.");
+            return;
+        }
+
+        ConfigureScaler(MainCanvas);
+        Rebuild();
+    }
+
+    private void Update()
+    {
+        Keyboard kb = Keyboard.current;
+        if (kb != null && kb.escapeKey.wasPressedThisFrame)
+        {
+            ShowLevelSelect(false);
+            ShowGuide(false);
+        }
     }
 
     [ContextMenu("Rebuild UI")]
     public void ForceRebuild()
     {
-        _isInitialized = false;
-        if (MainCanvas == null) MainCanvas = GetComponent<Canvas>() ?? GetComponentInParent<Canvas>();
-        if (MainCanvas != null)
-        {
-            Transform existingRoot = MainCanvas.transform.Find("MainMenuRoot");
-            if (existingRoot != null) DestroyImmediate(existingRoot.gameObject);
-
-            Transform existingLvl = MainCanvas.transform.Find("LevelSelectModal");
-            if (existingLvl != null) DestroyImmediate(existingLvl.gameObject);
-
-            Transform existingGde = MainCanvas.transform.Find("GuideModal");
-            if (existingGde != null) DestroyImmediate(existingGde.gameObject);
-
-            BuildMainMenuUI(MainCanvas);
-        }
+        if (MainCanvas == null) MainCanvas = GetComponentInParent<Canvas>();
+        if (MainCanvas != null) Rebuild();
     }
 
-    private void Initialize()
+    private void Rebuild()
     {
-        if (_isInitialized) return;
-
-        // 1. Resolve Font Asset
-        if (FontAsset != null)
+        foreach (string rootName in GeneratedRoots)
         {
-            _defaultFont = FontAsset;
+            Transform existing = MainCanvas.transform.Find(rootName);
+            if (existing == null) continue;
+            if (Application.isPlaying) Destroy(existing.gameObject);
+            else DestroyImmediate(existing.gameObject);
         }
-        else
-        {
-            _defaultFont = Resources.Load<TMP_FontAsset>("Fonts & Materials/LiberationSans SDF");
-            if (_defaultFont == null && TMP_Settings.defaultFontAsset != null)
-            {
-                _defaultFont = TMP_Settings.defaultFontAsset;
-            }
-        }
-
-        // 2. Ensure persistent CampaignManager exists in scene
-        if (CampaignManager.Instance == null && Application.isPlaying)
-        {
-            CampaignManager cmInScene = FindAnyObjectByType<CampaignManager>();
-            if (cmInScene == null)
-            {
-                GameObject cmObj = new GameObject("CampaignManager");
-                CampaignManager cm = cmObj.AddComponent<CampaignManager>();
-
-                CampaignLevel[] loadedLevels = Resources.FindObjectsOfTypeAll<CampaignLevel>();
-                if (loadedLevels != null && loadedLevels.Length > 0)
-                {
-                    cm.Levels.AddRange(loadedLevels);
-                    cm.Levels.Sort((a, b) => a.LevelNumber.CompareTo(b.LevelNumber));
-                }
-            }
-        }
-
-        // 3. Resolve Canvas
-        if (MainCanvas == null)
-        {
-            MainCanvas = GetComponent<Canvas>() ?? GetComponentInParent<Canvas>();
-        }
-
-        if (MainCanvas == null)
-        {
-            MainCanvas = FindAnyObjectByType<Canvas>();
-        }
-
-        if (MainCanvas != null)
-        {
-            Transform existingRoot = MainCanvas.transform.Find("MainMenuRoot");
-            if (existingRoot != null)
-            {
-                if (Application.isPlaying)
-                {
-                    WireExistingUI(MainCanvas);
-                }
-            }
-            else
-            {
-                BuildMainMenuUI(MainCanvas);
-            }
-            _isInitialized = true;
-        }
-        else
-        {
-            Debug.LogWarning("[MainMenuManager] Waiting for Canvas to initialize UI.");
-        }
+        BuildMainMenuUI(MainCanvas);
     }
 
-    /// <summary>
-    /// If UI GameObjects are pre-baked into the scene, wires up their button listeners and modal references.
-    /// </summary>
-    private void WireExistingUI(Canvas canvas)
+    private static void ConfigureScaler(Canvas canvas)
     {
-        Transform root = canvas.transform.Find("MainMenuRoot");
-        if (root == null) return;
-
-        // Wire button stack
-        Transform stack = root.Find("ButtonStack");
-        if (stack != null)
-        {
-            WireButton(stack, "Btn_Campaign", () => ShowLevelSelect(true));
-            WireButton(stack, "Btn_Survival", () => CampaignManager.Instance?.StartSurvivalMode());
-            WireButton(stack, "Btn_Sandbox", () => CampaignManager.Instance?.StartSandboxMode());
-            WireButton(stack, "Btn_Guide", () => ShowGuide(true));
-            WireButton(stack, "Btn_Quit", () => Application.Quit());
-        }
-
-        // Locate or build modals
-        Transform lvlModal = canvas.transform.Find("LevelSelectModal");
-        if (lvlModal != null)
-        {
-            _levelSelectModal = lvlModal.gameObject;
-            _levelSelectModal.SetActive(false);
-            WireLevelSelectModal();
-        }
-        else
-        {
-            BuildLevelSelectModal(canvas);
-        }
-
-        Transform gdeModal = canvas.transform.Find("GuideModal");
-        if (gdeModal != null)
-        {
-            _guideModal = gdeModal.gameObject;
-            _guideModal.SetActive(false);
-            WireGuideModal();
-        }
-        else
-        {
-            BuildGuideModal(canvas);
-        }
-
-        Debug.Log("[MainMenuManager] Successfully wired existing Main Menu UI in scene.");
+        CanvasScaler scaler = canvas.GetComponent<CanvasScaler>();
+        if (scaler == null) scaler = canvas.gameObject.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
     }
 
-    private void WireButton(Transform parent, string name, UnityEngine.Events.UnityAction action)
+    private static void EnsureEventSystem()
     {
-        Transform child = parent.Find(name);
-        if (child != null && child.TryGetComponent<Button>(out var btn))
+        if (UnityEngine.EventSystems.EventSystem.current == null && FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
         {
-            btn.onClick.RemoveAllListeners();
-            btn.onClick.AddListener(action);
+            new GameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem), typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule));
         }
     }
 
-    private void WireLevelSelectModal()
+    private static void EnsureCampaignManager()
     {
-        if (_levelSelectModal == null) return;
+        if (CampaignManager.Instance != null || !Application.isPlaying) return;
+        if (FindAnyObjectByType<CampaignManager>() != null) return;
 
-        // Close button
-        Transform closeBtn = _levelSelectModal.transform.Find("CloseBtn");
-        if (closeBtn != null && closeBtn.TryGetComponent<Button>(out var cBtn))
+        GameObject cmObj = new GameObject("CampaignManager");
+        CampaignManager cm = cmObj.AddComponent<CampaignManager>();
+        CampaignLevel[] loadedLevels = Resources.FindObjectsOfTypeAll<CampaignLevel>();
+        if (loadedLevels != null && loadedLevels.Length > 0)
         {
-            cBtn.onClick.RemoveAllListeners();
-            cBtn.onClick.AddListener(() => ShowLevelSelect(false));
-        }
-
-        // Level grid play buttons
-        Transform grid = _levelSelectModal.transform.Find("LevelGrid");
-        if (grid != null)
-        {
-            for (int i = 0; i < grid.childCount; i++)
-            {
-                Transform card = grid.GetChild(i);
-                int levelIdx = i;
-                Transform playBtn = card.Find("PlayBtn");
-                if (playBtn != null && playBtn.TryGetComponent<Button>(out var pBtn))
-                {
-                    pBtn.onClick.RemoveAllListeners();
-                    pBtn.onClick.AddListener(() =>
-                    {
-                        ShowLevelSelect(false);
-                        CampaignManager.Instance?.StartLevel(levelIdx);
-                    });
-                }
-
-                // Update stars text dynamically from PlayerPrefs
-                Transform starsObj = card.Find("Stars");
-                if (starsObj != null && starsObj.TryGetComponent<TextMeshProUGUI>(out var sTxt))
-                {
-                    int stars = CampaignManager.Instance != null ? CampaignManager.Instance.GetLevelStars(i + 1) : 0;
-                    string starsStr = "";
-                    for (int s = 0; s < 3; s++)
-                        starsStr += s < stars ? "<color=#FACC15>★</color> " : "<color=#475569>☆</color> ";
-                    sTxt.text = starsStr.TrimEnd();
-                }
-            }
+            cm.Levels.AddRange(loadedLevels);
+            cm.Levels.Sort((a, b) => a.LevelNumber.CompareTo(b.LevelNumber));
         }
     }
 
-    private void WireGuideModal()
+    private TextMeshProUGUI Text(Transform parent, string name, string text, float size,
+                                 TextAlignmentOptions align = TextAlignmentOptions.Center, Color? color = null)
     {
-        if (_guideModal == null) return;
-        Transform closeBtn = _guideModal.transform.Find("CloseBtn");
-        if (closeBtn != null && closeBtn.TryGetComponent<Button>(out var cBtn))
-        {
-            cBtn.onClick.RemoveAllListeners();
-            cBtn.onClick.AddListener(() => ShowGuide(false));
-        }
+        TextMeshProUGUI t = UIFactory.CreateText(parent, name, text, size, align, color);
+        if (FontAsset != null) t.font = FontAsset;
+        return t;
     }
 
-    // ─── Procedural UI Builder ────────────────────────
+    // ─── Main Screen ─────────────────────────────────
 
     public void BuildMainMenuUI(Canvas canvas)
     {
-        // 1. Root Container
-        GameObject root = new GameObject("MainMenuRoot", typeof(RectTransform));
-        root.transform.SetParent(canvas.transform, false);
-        RectTransform rootRt = root.GetComponent<RectTransform>();
-        rootRt.anchorMin = Vector2.zero;
-        rootRt.anchorMax = Vector2.one;
-        rootRt.sizeDelta = Vector2.zero;
+        RectTransform root = UIFactory.CreateRect("MainMenuRoot", canvas.transform);
+        UIFactory.Fill(root);
 
-        // Background dark gradient / panel
-        GameObject bgObj = new GameObject("MenuBackground", typeof(RectTransform), typeof(Image));
-        bgObj.transform.SetParent(root.transform, false);
-        RectTransform bgRt = bgObj.GetComponent<RectTransform>();
-        bgRt.anchorMin = Vector2.zero;
-        bgRt.anchorMax = Vector2.one;
-        bgRt.sizeDelta = Vector2.zero;
-        Image bgImg = bgObj.GetComponent<Image>();
-        bgImg.color = new Color(0.015f, 0.03f, 0.06f, 0.98f);
+        // Background + soft accent glows
+        Image bg = UIFactory.CreatePanel(root, "MenuBackground", new Color(0.012f, 0.022f, 0.048f, 1f), false, true);
+        UIFactory.Fill(bg.rectTransform);
+        AddGlow(root, new Vector2(0.18f, 0.75f), 1100f, new Color(0.22f, 0.74f, 0.97f, 0.10f));
+        AddGlow(root, new Vector2(0.85f, 0.20f), 1200f, new Color(0.06f, 0.73f, 0.51f, 0.08f));
+        AddGlow(root, new Vector2(0.75f, 0.85f), 700f, new Color(0.66f, 0.33f, 0.97f, 0.06f));
 
-        // 2. Title & Subtitle Card
-        GameObject titleObj = new GameObject("TitleCard", typeof(RectTransform));
-        titleObj.transform.SetParent(root.transform, false);
-        RectTransform titleRt = titleObj.GetComponent<RectTransform>();
-        titleRt.anchorMin = new Vector2(0.5f, 0.78f);
-        titleRt.anchorMax = new Vector2(0.5f, 0.78f);
-        titleRt.pivot = new Vector2(0.5f, 0.5f);
-        titleRt.sizeDelta = new Vector2(920f, 150f);
+        // Left column: title + buttons
+        RectTransform column = UIFactory.CreateRect("Column", root);
+        UIFactory.Place(column, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(160f, 0f), new Vector2(640f, 860f));
 
-        TextMeshProUGUI title = titleObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) title.font = _defaultFont;
-        title.alignment = TextAlignmentOptions.Center;
-        title.fontSize = 42f;
-        title.richText = true;
-        title.text = "<color=#38BDF8>🛡️ <b>CLOUDOPS DEFENDER</b></color>\n<size=48%><color=#94A3B8>DISTRIBUTED CLOUD ARCHITECTURE & SRE DEFENSE ENGINE</color></size>";
+        TextMeshProUGUI kicker = Text(column, "Kicker", $"<color={UIFactory.HexAccent}><b>DISTRIBUTED SYSTEMS SIMULATOR</b></color>", 16f, TextAlignmentOptions.TopLeft);
+        kicker.characterSpacing = 6f;
+        UIFactory.Place(kicker.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(4f, -40f), new Vector2(0f, 30f));
 
-        // 3. Menu Button Stack
-        GameObject buttonStack = new GameObject("ButtonStack", typeof(RectTransform), typeof(VerticalLayoutGroup));
-        buttonStack.transform.SetParent(root.transform, false);
-        RectTransform stackRt = buttonStack.GetComponent<RectTransform>();
-        stackRt.anchorMin = new Vector2(0.5f, 0.42f);
-        stackRt.anchorMax = new Vector2(0.5f, 0.42f);
-        stackRt.pivot = new Vector2(0.5f, 0.5f);
-        stackRt.sizeDelta = new Vector2(380f, 290f);
+        TextMeshProUGUI title = Text(column, "Title",
+            $"<color=#F1F5F9><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>", 112f, TextAlignmentOptions.TopLeft);
+        UIFactory.Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -70f), new Vector2(0f, 130f));
+        if (TitleText == null) TitleText = title;
 
-        VerticalLayoutGroup vlg = buttonStack.GetComponent<VerticalLayoutGroup>();
-        vlg.spacing = 14f;
-        vlg.childAlignment = TextAnchor.MiddleCenter;
+        TextMeshProUGUI sub = Text(column, "Subtitle",
+            "Design, scale and defend a cloud architecture under live traffic.\nEvery request has a deadline. Every server costs money.",
+            19f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
+        sub.lineSpacing = 10f;
+        UIFactory.Place(sub.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(4f, -210f), new Vector2(0f, 70f));
+
+        RectTransform stack = UIFactory.CreateRect("ButtonStack", column);
+        UIFactory.Place(stack, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(4f, -320f), new Vector2(460f, 480f));
+        VerticalLayoutGroup vlg = stack.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing = 12f;
         vlg.childControlWidth = true;
         vlg.childControlHeight = true;
         vlg.childForceExpandWidth = true;
         vlg.childForceExpandHeight = false;
 
-        CreateMenuButton(buttonStack, "Btn_Campaign", "▶  START CAMPAIGN", new Color(0.10f, 0.38f, 0.65f), () => ShowLevelSelect(true));
-        CreateMenuButton(buttonStack, "Btn_Survival", "⚡  SURVIVAL MODE", new Color(0.08f, 0.50f, 0.36f), () => CampaignManager.Instance?.StartSurvivalMode());
-        CreateMenuButton(buttonStack, "Btn_Sandbox", "🛠️  SANDBOX MODE", new Color(0.50f, 0.30f, 0.12f), () => CampaignManager.Instance?.StartSandboxMode());
-        CreateMenuButton(buttonStack, "Btn_Guide", "📖  ARCHITECTURE GUIDE", new Color(0.22f, 0.25f, 0.35f), () => ShowGuide(true));
-        CreateMenuButton(buttonStack, "Btn_Quit", "❌  QUIT SIMULATOR", new Color(0.50f, 0.12f, 0.16f), () => Application.Quit());
+        CampaignManager cm = CampaignManager.Instance;
+        int levelCount = cm != null ? cm.Levels.Count : 0;
+        int stars = cm != null ? cm.TotalStars : 0;
 
-        // 4. Modals
+        Button campaign = CreateModeButton(stack, "Btn_Campaign", "► CAMPAIGN",
+            "Guided scenarios that teach one cloud pattern at a time.", new Color(0.07f, 0.34f, 0.60f), () => ShowLevelSelect(true), true);
+        _campaignProgressText = Text(campaign.transform, "Progress", $"<color={UIFactory.HexGold}>{stars} / {levelCount * 3}</color>", 15f, TextAlignmentOptions.MidlineRight);
+        UIFactory.Place(_campaignProgressText.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-48f, 0f), new Vector2(120f, 0f));
+        Image starIcon = UIFactory.CreateDot(campaign.transform, "StarIcon", UIFactory.Gold, 20f);
+        starIcon.sprite = UIFactory.StarSprite;
+        UIFactory.Place(starIcon.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-20f, 0f), new Vector2(20f, 20f));
+
+        CreateModeButton(stack, "Btn_Survival", "SURVIVAL",
+            "Endless escalating waves. How long can your network hold?", new Color(0.05f, 0.40f, 0.29f), () => CampaignManager.Instance?.StartSurvivalMode(), false);
+        CreateModeButton(stack, "Btn_Sandbox", "SANDBOX",
+            "Unlimited budget, no defeat. Experiment with any topology.", new Color(0.40f, 0.24f, 0.08f), () => CampaignManager.Instance?.StartSandboxMode(), false);
+        CreateModeButton(stack, "Btn_Guide", "ARCHITECTURE GUIDE",
+            "Controls, request types and which service handles what.", new Color(0.14f, 0.18f, 0.28f), () => ShowGuide(true), false);
+
+        Button quit = UIFactory.CreateButton(stack, "Btn_Quit", "QUIT", new Color(0.30f, 0.08f, 0.12f), QuitGame, 15f);
+        quit.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+
+        // Right side: request type legend card
+        BuildFeatureCard(root);
+
+        TextMeshProUGUI footer = Text(root, "Footer",
+            $"<color={UIFactory.HexDim}>CloudOps Simulator  ·  Final Year Project  ·  Esc closes dialogs</color>", 13f, TextAlignmentOptions.BottomLeft);
+        UIFactory.Place(footer.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(164f, 24f), new Vector2(-200f, 24f));
+
         BuildLevelSelectModal(canvas);
         BuildGuideModal(canvas);
-
-        Debug.Log("[MainMenuManager] Procedurally built Main Menu UI successfully.");
     }
 
-    private Button CreateMenuButton(GameObject parent, string objName, string text, Color baseColor, UnityEngine.Events.UnityAction action)
+    private static void AddGlow(Transform parent, Vector2 anchor, float size, Color color)
     {
-        GameObject btnObj = new GameObject(objName, typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
-        btnObj.transform.SetParent(parent.transform, false);
+        Image g = UIFactory.CreatePanel(parent, "Glow", color, false, false);
+        g.sprite = UIFactory.SoftGlowSprite;
+        UIFactory.Place(g.rectTransform, anchor, anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size, size));
+    }
 
-        LayoutElement le = btnObj.GetComponent<LayoutElement>();
-        le.preferredHeight = 46f;
+    private Button CreateModeButton(Transform parent, string objName, string title, string description, Color color,
+                                    UnityEngine.Events.UnityAction action, bool primary)
+    {
+        Button btn = UIFactory.CreateButton(parent, objName, "", color, action, 15f);
+        btn.gameObject.AddComponent<LayoutElement>().preferredHeight = primary ? 84f : 74f;
 
-        Image img = btnObj.GetComponent<Image>();
-        img.color = baseColor;
-
-        Button btn = btnObj.GetComponent<Button>();
-        ColorBlock cb = btn.colors;
-        cb.normalColor = baseColor;
-        cb.highlightedColor = baseColor * 1.35f;
-        cb.pressedColor = baseColor * 0.75f;
-        btn.colors = cb;
-        btn.onClick.AddListener(action);
-
-        GameObject txtObj = new GameObject("Text", typeof(RectTransform));
-        txtObj.transform.SetParent(btnObj.transform, false);
-        RectTransform trt = txtObj.GetComponent<RectTransform>();
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-
-        TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) tmp.font = _defaultFont;
-        tmp.alignment = TextAlignmentOptions.Center;
-        tmp.fontSize = 17f;
-        tmp.text = $"<b>{text}</b>";
-        tmp.color = Color.white;
-        tmp.raycastTarget = false;
-
+        TextMeshProUGUI label = UIFactory.GetLabel(btn);
+        label.alignment = TextAlignmentOptions.MidlineLeft;
+        label.textWrappingMode = TextWrappingModes.Normal;
+        label.fontSize = primary ? 24f : 20f;
+        label.lineSpacing = 4f;
+        label.text = $"<b>{title}</b>\n<size=60%><color=#CBD5E1>{description}</color></size>";
+        UIFactory.Fill(label.rectTransform, 22f, 0f, 150f, 0f);
         return btn;
     }
 
-    // ─── Level Select Modal ───────────────────────────
+    private void BuildFeatureCard(Transform root)
+    {
+        Image card = UIFactory.CreatePanel(root, "FeatureCard", new Color(0.03f, 0.05f, 0.10f, 0.85f));
+        UIFactory.AddOutline(card, new Color(0.16f, 0.24f, 0.38f, 0.8f));
+        UIFactory.Place(card.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-160f, -10f), new Vector2(560f, 10f));
+        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(28, 28, 24, 26);
+        v.spacing = 12f;
+        v.childControlWidth = true;
+        v.childControlHeight = true;
+        v.childForceExpandHeight = false;
+        card.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        Text(card.transform, "Header", $"<color={UIFactory.HexAccent}><b>THE TRAFFIC YOU'LL SERVE</b></color>", 16f, TextAlignmentOptions.TopLeft);
+
+        var sb = new System.Text.StringBuilder();
+        foreach (RequestType t in RequestTypeInfo.All)
+        {
+            string reward = t == RequestType.Malicious ? $"<color={UIFactory.HexBad}>block it</color>" : $"<color={UIFactory.HexGold}>${RequestTypeInfo.GetReward(t):0.00}</color>";
+            sb.Append($"<color={RequestTypeInfo.GetHex(t)}>●</color>  <b>{t}</b>  {reward}\n<size=85%><color={UIFactory.HexMuted}>     {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
+        }
+        TextMeshProUGUI list = Text(card.transform, "Types", sb.ToString().TrimEnd(), 17f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary);
+        list.lineSpacing = 6f;
+    }
+
+    private static void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+
+    // ─── Level Select ────────────────────────────────
+
+    private RectTransform CreateModalCard(Canvas canvas, string name, float width, out GameObject modal)
+    {
+        Image backdrop = UIFactory.CreatePanel(canvas.transform, name, UIFactory.Backdrop, false, true);
+        UIFactory.Fill(backdrop.rectTransform);
+        modal = backdrop.gameObject;
+
+        Image card = UIFactory.CreatePanel(backdrop.transform, "Card", UIFactory.Panel);
+        UIFactory.AddOutline(card, new Color(0.22f, 0.74f, 0.97f, 0.5f), 1.5f);
+        UIFactory.Place(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(width, 100f));
+        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(36, 36, 30, 30);
+        v.spacing = 18f;
+        v.childControlWidth = true;
+        v.childControlHeight = true;
+        v.childForceExpandWidth = true;
+        v.childForceExpandHeight = false;
+        card.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        return card.rectTransform;
+    }
 
     private void BuildLevelSelectModal(Canvas canvas)
     {
-        _levelSelectModal = new GameObject("LevelSelectModal", typeof(RectTransform), typeof(Image));
-        _levelSelectModal.transform.SetParent(canvas.transform, false);
-        RectTransform rt = _levelSelectModal.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(880f, 530f);
+        RectTransform card = CreateModalCard(canvas, "LevelSelectModal", 1180f, out _levelSelectModal);
+        CampaignManager cm = CampaignManager.Instance;
+        List<CampaignLevel> levels = cm != null ? cm.Levels : new List<CampaignLevel>();
 
-        Image bg = _levelSelectModal.GetComponent<Image>();
-        bg.color = new Color(0.035f, 0.06f, 0.12f, 0.98f);
+        Text(card, "Header", "<b>CAMPAIGN</b>", 30f);
+        Text(card, "Sub", "Each scenario introduces a real-world cloud pattern. Clear a level to unlock the next.", 15f, TextAlignmentOptions.Center, UIFactory.TextMuted);
 
-        // Header
-        GameObject headerObj = new GameObject("Header", typeof(RectTransform));
-        headerObj.transform.SetParent(_levelSelectModal.transform, false);
-        RectTransform hRt = headerObj.GetComponent<RectTransform>();
-        hRt.anchorMin = new Vector2(0f, 1f);
-        hRt.anchorMax = new Vector2(1f, 1f);
-        hRt.pivot = new Vector2(0.5f, 1f);
-        hRt.anchoredPosition = new Vector2(0f, -20f);
-        hRt.sizeDelta = new Vector2(0f, 40f);
+        RectTransform grid = UIFactory.CreateRect("LevelGrid", card);
+        grid.gameObject.AddComponent<LayoutElement>().preferredHeight = 360f;
+        HorizontalLayoutGroup h = grid.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 18f;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
 
-        TextMeshProUGUI hTxt = headerObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) hTxt.font = _defaultFont;
-        hTxt.alignment = TextAlignmentOptions.Center;
-        hTxt.fontSize = 24f;
-        hTxt.text = "<color=#38BDF8><b>SELECT CAMPAIGN SCENARIO</b></color>";
+        if (levels.Count == 0)
+        {
+            Text(grid, "Empty", "No campaign levels are assigned to the CampaignManager.", 16f, TextAlignmentOptions.Center, UIFactory.TextMuted);
+        }
 
-        // Level Cards Container
-        GameObject gridObj = new GameObject("LevelGrid", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-        gridObj.transform.SetParent(_levelSelectModal.transform, false);
-        RectTransform gRt = gridObj.GetComponent<RectTransform>();
-        gRt.anchorMin = new Vector2(0f, 0.5f);
-        gRt.anchorMax = new Vector2(1f, 0.5f);
-        gRt.pivot = new Vector2(0.5f, 0.5f);
-        gRt.anchoredPosition = new Vector2(0f, 10f);
-        gRt.sizeDelta = new Vector2(-40f, 320f);
+        for (int i = 0; i < levels.Count; i++)
+        {
+            CreateLevelCard(grid, levels[i], i, cm);
+        }
 
-        HorizontalLayoutGroup hlg = gridObj.GetComponent<HorizontalLayoutGroup>();
-        hlg.spacing = 16f;
-        hlg.childControlWidth = true;
-        hlg.childControlHeight = true;
-        hlg.childForceExpandWidth = true;
-        hlg.childForceExpandHeight = true;
-
-        // Level 1 Card
-        CreateLevelCard(gridObj, 1, "Level 1: Hello Cloud",
-            "Deploy Compute and Storage to serve user traffic. Learn request flow, buffer queues, and object storage.",
-            0);
-
-        // Level 2 Card
-        CreateLevelCard(gridObj, 2, "Level 2: Cache Advantage",
-            "Database read traffic is surging! Deploy an in-memory Redis Cache to offload reads before reaching the database.",
-            1);
-
-        // Level 3 Card
-        CreateLevelCard(gridObj, 3, "Level 3: Perimeter Defense",
-            "Hostile botnet attack detected! Deploy Firewalls and Identity Provider to filter out cyber attacks at the perimeter.",
-            2);
-
-        // Close Button
-        GameObject closeObj = new GameObject("CloseBtn", typeof(RectTransform), typeof(Image), typeof(Button));
-        closeObj.transform.SetParent(_levelSelectModal.transform, false);
-        RectTransform cRt = closeObj.GetComponent<RectTransform>();
-        cRt.anchorMin = new Vector2(0.5f, 0f);
-        cRt.anchorMax = new Vector2(0.5f, 0f);
-        cRt.pivot = new Vector2(0.5f, 0f);
-        cRt.anchoredPosition = new Vector2(0f, 20f);
-        cRt.sizeDelta = new Vector2(180f, 38f);
-
-        Image cImg = closeObj.GetComponent<Image>();
-        cImg.color = new Color(0.22f, 0.25f, 0.35f);
-        Button cBtn = closeObj.GetComponent<Button>();
-        cBtn.onClick.AddListener(() => ShowLevelSelect(false));
-
-        GameObject cTxtObj = new GameObject("Text", typeof(RectTransform));
-        cTxtObj.transform.SetParent(closeObj.transform, false);
-        RectTransform cTRt = cTxtObj.GetComponent<RectTransform>();
-        cTRt.anchorMin = Vector2.zero;
-        cTRt.anchorMax = Vector2.one;
-        cTRt.sizeDelta = Vector2.zero;
-
-        TextMeshProUGUI cTxt = cTxtObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) cTxt.font = _defaultFont;
-        cTxt.alignment = TextAlignmentOptions.Center;
-        cTxt.fontSize = 15f;
-        cTxt.text = "<b>BACK TO MENU</b>";
+        RectTransform row = UIFactory.CreateRect("Buttons", card);
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+        Button back = UIFactory.CreateButton(row, "CloseBtn", "BACK", new Color(0.16f, 0.20f, 0.30f), () => ShowLevelSelect(false), 15f);
+        UIFactory.Place((RectTransform)back.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(220f, 44f));
 
         _levelSelectModal.SetActive(false);
     }
 
-    private void CreateLevelCard(GameObject parent, int levelNum, string title, string description, int levelIndex)
+    private void CreateLevelCard(Transform parent, CampaignLevel level, int index, CampaignManager cm)
     {
-        GameObject card = new GameObject($"Card_{levelNum}", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
-        card.transform.SetParent(parent.transform, false);
+        bool unlocked = cm == null || cm.IsLevelUnlocked(index);
+        int stars = cm != null ? cm.GetLevelStars(level.LevelNumber) : 0;
 
-        Image img = card.GetComponent<Image>();
-        img.color = new Color(0.07f, 0.10f, 0.18f, 0.95f);
+        Image card = UIFactory.CreatePanel(parent, $"Card_{level.LevelNumber}", unlocked ? UIFactory.PanelRaised : new Color(0.03f, 0.045f, 0.08f, 0.95f));
+        UIFactory.AddOutline(card, unlocked ? new Color(0.16f, 0.24f, 0.38f, 1f) : new Color(0.10f, 0.13f, 0.20f, 1f));
+        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(22, 22, 20, 20);
+        v.spacing = 12f;
+        v.childControlWidth = true;
+        v.childControlHeight = true;
+        v.childForceExpandWidth = true;
+        v.childForceExpandHeight = false;
 
-        VerticalLayoutGroup vlg = card.GetComponent<VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(16, 16, 16, 16);
-        vlg.spacing = 10f;
-        vlg.childControlWidth = true;
-        vlg.childControlHeight = false;
+        string numHex = unlocked ? UIFactory.HexAccent : UIFactory.HexDim;
+        Text(card.transform, "Number", $"<color={numHex}><b>LEVEL {level.LevelNumber}</b></color>", 14f, TextAlignmentOptions.TopLeft);
+        Text(card.transform, "Title", $"<b>{level.LevelTitle}</b>", 22f, TextAlignmentOptions.TopLeft, unlocked ? UIFactory.TextPrimary : UIFactory.TextDim);
 
-        // Title
-        GameObject tObj = new GameObject("Title", typeof(RectTransform));
-        tObj.transform.SetParent(card.transform, false);
-        TextMeshProUGUI tTxt = tObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) tTxt.font = _defaultFont;
-        tTxt.fontSize = 17f;
-        tTxt.alignment = TextAlignmentOptions.TopLeft;
-        tTxt.text = $"<color=#38BDF8><b>{title}</b></color>";
+        RectTransform starRow = UIFactory.CreateRect("StarsRow", card.transform);
+        starRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
+        Image[] starImgs = UIFactory.CreateStarRow(starRow, "Stars", 28f, 6f);
+        RectTransform srt = (RectTransform)starImgs[0].transform.parent;
+        srt.anchorMin = new Vector2(0f, 0f);
+        srt.anchorMax = new Vector2(0f, 1f);
+        srt.pivot = new Vector2(0f, 0.5f);
+        srt.sizeDelta = new Vector2(110f, 0f);
+        srt.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleLeft;
+        UIFactory.SetStars(starImgs, stars);
 
-        // Stars earned
-        int stars = CampaignManager.Instance != null ? CampaignManager.Instance.GetLevelStars(levelNum) : 0;
-        string starsStr = "";
-        for (int i = 0; i < 3; i++)
-            starsStr += i < stars ? "<color=#FACC15>★</color> " : "<color=#475569>☆</color> ";
+        TextMeshProUGUI desc = Text(card.transform, "Desc", unlocked ? level.Description : $"Clear Level {level.LevelNumber - 1} to unlock this scenario.",
+                                    14.5f, TextAlignmentOptions.TopLeft, unlocked ? UIFactory.TextMuted : UIFactory.TextDim);
+        desc.lineSpacing = 6f;
+        desc.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
 
-        GameObject sObj = new GameObject("Stars", typeof(RectTransform));
-        sObj.transform.SetParent(card.transform, false);
-        TextMeshProUGUI sTxt = sObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) sTxt.font = _defaultFont;
-        sTxt.fontSize = 20f;
-        sTxt.text = starsStr.TrimEnd();
+        if (unlocked)
+        {
+            string facts = $"<color={UIFactory.HexDim}>Budget</color> ${level.StartingBudget:N0}   <color={UIFactory.HexDim}>Goal</color> {level.TargetSuccessfulRequests} served";
+            if (level.MaliciousChance > 0f) facts += $"   <color={UIFactory.HexBad}>Attacks</color>";
+            Text(card.transform, "Facts", facts, 13f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
+        }
 
-        // Description
-        GameObject dObj = new GameObject("Desc", typeof(RectTransform));
-        dObj.transform.SetParent(card.transform, false);
-        TextMeshProUGUI dTxt = dObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) dTxt.font = _defaultFont;
-        dTxt.fontSize = 12.5f;
-        dTxt.lineSpacing = 1.2f;
-        dTxt.color = new Color(0.80f, 0.85f, 0.95f);
-        dTxt.text = description;
-
-        // Play Button
-        GameObject playObj = new GameObject("PlayBtn", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
-        playObj.transform.SetParent(card.transform, false);
-        LayoutElement le = playObj.GetComponent<LayoutElement>();
-        le.preferredHeight = 36f;
-
-        Image pImg = playObj.GetComponent<Image>();
-        pImg.color = new Color(0.08f, 0.48f, 0.35f);
-
-        Button pBtn = playObj.GetComponent<Button>();
-        pBtn.onClick.AddListener(() =>
+        string label = !unlocked ? "LOCKED" : stars > 0 ? "REPLAY" : "PLAY ►";
+        Color color = !unlocked ? new Color(0.12f, 0.14f, 0.20f) : stars > 0 ? new Color(0.08f, 0.26f, 0.45f) : new Color(0.05f, 0.45f, 0.30f);
+        Button play = UIFactory.CreateButton(card.transform, "PlayBtn", label, color, () =>
         {
             ShowLevelSelect(false);
-            if (CampaignManager.Instance != null)
-            {
-                CampaignManager.Instance.StartLevel(levelIndex);
-            }
-        });
-
-        GameObject pTxtObj = new GameObject("Text", typeof(RectTransform));
-        pTxtObj.transform.SetParent(playObj.transform, false);
-        RectTransform pTRt = pTxtObj.GetComponent<RectTransform>();
-        pTRt.anchorMin = Vector2.zero;
-        pTRt.anchorMax = Vector2.one;
-        pTRt.sizeDelta = Vector2.zero;
-
-        TextMeshProUGUI pTxt = pTxtObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) pTxt.font = _defaultFont;
-        pTxt.alignment = TextAlignmentOptions.Center;
-        pTxt.fontSize = 14f;
-        pTxt.text = "<b>LAUNCH SCENARIO</b>";
+            CampaignManager.Instance?.StartLevel(index);
+        }, 15f);
+        play.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+        play.interactable = unlocked;
     }
 
-    // ─── Architecture Guide Modal ─────────────────────
+    // ─── Guide ───────────────────────────────────────
 
     private void BuildGuideModal(Canvas canvas)
     {
-        _guideModal = new GameObject("GuideModal", typeof(RectTransform), typeof(Image));
-        _guideModal.transform.SetParent(canvas.transform, false);
-        RectTransform rt = _guideModal.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(880f, 540f);
+        RectTransform card = CreateModalCard(canvas, "GuideModal", 1100f, out _guideModal);
 
-        Image bg = _guideModal.GetComponent<Image>();
-        bg.color = new Color(0.035f, 0.06f, 0.12f, 0.98f);
+        Text(card, "Header", "<b>ARCHITECTURE GUIDE</b>", 30f);
 
-        GameObject txtObj = new GameObject("GuideText", typeof(RectTransform));
-        txtObj.transform.SetParent(_guideModal.transform, false);
-        RectTransform tRt = txtObj.GetComponent<RectTransform>();
-        tRt.anchorMin = Vector2.zero;
-        tRt.anchorMax = Vector2.one;
-        tRt.offsetMin = new Vector2(30f, 60f);
-        tRt.offsetMax = new Vector2(-30f, -20f);
+        RectTransform cols = UIFactory.CreateRect("Columns", card);
+        HorizontalLayoutGroup h = cols.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 40f;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = false;
 
-        TextMeshProUGUI txt = txtObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) txt.font = _defaultFont;
-        txt.fontSize = 13.5f;
-        txt.lineSpacing = 1.3f;
-        txt.text = @"<color=#38BDF8><b>ARCHITECTURAL QUICK REFERENCE</b></color>
+        string a = UIFactory.HexAccent, m = UIFactory.HexMuted;
+        string controls =
+            $"<color={a}><b>CONTROLS</b></color>\n" +
+            $"<color={m}>WASD / arrows</color>  pan camera (Shift = faster)\n" +
+            $"<color={m}>Mouse wheel</color>  zoom   <color={m}>F</color>  frame all nodes\n" +
+            $"<color={m}>1–0, Y–K or the dock</color>  arm a service\n" +
+            $"<color={m}>Left-click grid</color>  place it (Shift keeps it armed)\n" +
+            $"<color={m}>Click node, then node</color>  wire a connection\n" +
+            $"<color={m}>Drag node → node</color>  wire a connection\n" +
+            $"<color={m}>Right-click node</color>  upgrade / unwire / sell\n" +
+            $"<color={m}>Ctrl+Z</color>  undo   <color={m}>Del</color>  sell selected\n" +
+            $"<color={m}>Space</color>  pause   <color={m}>+ / −</color>  speed   <color={m}>H</color>  help\n\n" +
+            $"<color={a}><b>RULES OF THUMB</b></color>\n" +
+            $"• Put a Firewall or Identity Provider between the internet and your servers.\n" +
+            $"• Compute does not store data — wire it to a Database or Storage.\n" +
+            $"• Caches and CDNs answer most requests instantly and cheaply.\n" +
+            $"• Queues absorb bursts; Dead-Letter Queues rescue requests that would be dropped.";
 
-<color=#FACC15><b>CONTROLS:</b></color>
-• <b>WASD / Arrow Keys:</b> Pan camera across the topology floor (Hold Shift to sprint).
-• <b>Mouse Wheel:</b> Zoom along sightline.
-• <b>Click Bottom Dock or Hotkeys [1]-[0], [Y]-[K]:</b> Arm node for placement.
-• <b>Left-Click Deployed Node:</b> Select as source; click second node to establish high-definition catenary cable.
-• <b>Left-Click Node:</b> Open slide-out Node Inspector for T1-T3 upgrades and sell actions.
-• <b>Right-Click or ESC:</b> Cancel selection / placement mode.
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<color={a}><b>REQUEST TYPES</b></color>\n");
+        foreach (RequestType t in RequestTypeInfo.All)
+        {
+            sb.Append($"<color={RequestTypeInfo.GetHex(t)}>●</color> <b>{t}</b>  <color={UIFactory.HexDim}>{RequestTypeInfo.GetDeadline(t):0}s SLO</color>\n");
+            sb.Append($"<size=88%><color={m}>    {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
+        }
 
-<color=#4ADE80><b>TRAFFIC TYPES & ROUTING:</b></color>
-• <color=#4ADE80>Static</color> → CDN Node (fast cache hit) or S3 Storage (permanent termination).
-• <color=#38BDF8>Read</color> → Cache Node (in-memory hit) or Database / Read Replica.
-• <color=#FB923C>Write</color> → Primary Database.
-• <color=#CBD5E1>Upload</color> → S3 Storage Node.
-• <color=#2DD4BF>Search</color> → Search Engine (ElasticSearch) or Database.
-• <color=#F87171>Malicious</color> → Firewall / Identity Provider (block before reaching compute!).
-• <color=#F472B6>Inference</color> → GPU Cluster (matrix batching).";
+        TextMeshProUGUI left = Text(cols, "Controls", controls, 15f, TextAlignmentOptions.TopLeft);
+        left.lineSpacing = 10f;
+        TextMeshProUGUI right = Text(cols, "Types", sb.ToString().TrimEnd(), 15f, TextAlignmentOptions.TopLeft);
+        right.lineSpacing = 8f;
+        UIFactory.EqualColumn(left);
+        UIFactory.EqualColumn(right);
 
-        // Close Button
-        GameObject closeObj = new GameObject("CloseBtn", typeof(RectTransform), typeof(Image), typeof(Button));
-        closeObj.transform.SetParent(_guideModal.transform, false);
-        RectTransform cRt = closeObj.GetComponent<RectTransform>();
-        cRt.anchorMin = new Vector2(0.5f, 0f);
-        cRt.anchorMax = new Vector2(0.5f, 0f);
-        cRt.pivot = new Vector2(0.5f, 0f);
-        cRt.anchoredPosition = new Vector2(0f, 15f);
-        cRt.sizeDelta = new Vector2(160f, 36f);
-
-        Image cImg = closeObj.GetComponent<Image>();
-        cImg.color = new Color(0.22f, 0.25f, 0.35f);
-        Button cBtn = closeObj.GetComponent<Button>();
-        cBtn.onClick.AddListener(() => ShowGuide(false));
-
-        GameObject cTxtObj = new GameObject("Text", typeof(RectTransform));
-        cTxtObj.transform.SetParent(closeObj.transform, false);
-        RectTransform cTRt = cTxtObj.GetComponent<RectTransform>();
-        cTRt.anchorMin = Vector2.zero;
-        cTRt.anchorMax = Vector2.one;
-        cTRt.sizeDelta = Vector2.zero;
-
-        TextMeshProUGUI cTxt = cTxtObj.AddComponent<TextMeshProUGUI>();
-        if (_defaultFont != null) cTxt.font = _defaultFont;
-        cTxt.alignment = TextAlignmentOptions.Center;
-        cTxt.fontSize = 15f;
-        cTxt.text = "<b>CLOSE</b>";
+        RectTransform row = UIFactory.CreateRect("Buttons", card);
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+        Button close = UIFactory.CreateButton(row, "CloseBtn", "CLOSE", new Color(0.16f, 0.20f, 0.30f), () => ShowGuide(false), 15f);
+        UIFactory.Place((RectTransform)close.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(220f, 44f));
 
         _guideModal.SetActive(false);
     }
 
     public void ShowLevelSelect(bool show)
     {
-        if (_levelSelectModal != null) _levelSelectModal.SetActive(show);
+        if (_levelSelectModal == null) return;
+        _levelSelectModal.SetActive(show);
+        if (show) _levelSelectModal.transform.SetAsLastSibling();
     }
 
     public void ShowGuide(bool show)
     {
-        if (_guideModal != null) _guideModal.SetActive(show);
+        if (_guideModal == null) return;
+        _guideModal.SetActive(show);
+        if (show) _guideModal.transform.SetAsLastSibling();
     }
 }

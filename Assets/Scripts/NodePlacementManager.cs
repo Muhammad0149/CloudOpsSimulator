@@ -2,10 +2,19 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using TMPro;
 
+/// <summary>
+/// Player input for building the topology: arming/placing nodes (dock or hotkeys),
+/// selecting, click- or drag-wiring with architectural validation, and the
+/// right-click context menu (upgrade / disconnect / decommission).
+/// </summary>
 public class NodePlacementManager : MonoBehaviour
 {
     public static NodePlacementManager Instance { get; private set; }
+
+    public const int NodeTypeCount = 17;
 
     [Header("Core Node Prefabs (Keys 1-8)")]
     public GameObject ClientGeneratorPrefab; // 0
@@ -31,14 +40,21 @@ public class NodePlacementManager : MonoBehaviour
     [Header("Wiring Visuals")]
     public Material CableMaterial;
 
+    [Header("Placement")]
+    [Tooltip("Minimum distance between two nodes.")]
+    public float MinNodeSpacing = 1.5f;
+
     private BaseNode _selectedSourceNode;
     private int _armedIndex = -1;
     private GameObject _armedPrefab = null;
 
+    public int ArmedIndex => _armedIndex;
+    public BaseNode SelectedNode => _selectedSourceNode;
+
     // Ghost preview
     private GameObject _ghostPreview;
-    private Renderer[] _ghostRenderers;
-    private Material[] _ghostMaterials;
+    private int _ghostIndex = -1;
+    private Material _ghostMaterial;
 
     // Drag-to-wire
     private BaseNode _dragSourceNode;
@@ -51,6 +67,18 @@ public class NodePlacementManager : MonoBehaviour
     // Right-click context menu
     private GameObject _contextMenu;
     private BaseNode _contextNode;
+
+    private static readonly string[] NodeNames =
+    {
+        "Traffic Generator", "Load Balancer", "Compute Node", "Firewall", "CDN", "Storage", "Database", "Cache",
+        "Message Queue", "GPU Cluster", "Search Engine", "Identity Provider", "API Gateway", "Serverless Function",
+        "Dead-Letter Queue", "Pub/Sub Topic", "Read Replica"
+    };
+
+    private static readonly float[] DefaultCosts =
+    {
+        0f, 150f, 200f, 150f, 250f, 300f, 350f, 200f, 200f, 400f, 300f, 220f, 200f, 100f, 180f, 220f, 250f
+    };
 
     private void Awake()
     {
@@ -82,54 +110,22 @@ public class NodePlacementManager : MonoBehaviour
         }
     }
 
-    public float GetDefaultCostForIndex(int index)
-    {
-        switch (index)
-        {
-            case 0: return 0f;
-            case 1: return 150f;
-            case 2: return 200f;
-            case 3: return 150f;
-            case 4: return 250f;
-            case 5: return 300f;
-            case 6: return 350f;
-            case 7: return 200f;
-            case 8: return 200f;
-            case 9: return 400f;
-            case 10: return 300f;
-            case 11: return 220f;
-            case 12: return 200f;
-            case 13: return 100f;
-            case 14: return 180f;
-            case 15: return 220f;
-            case 16: return 250f;
-            default: return 200f;
-        }
-    }
+    public float GetDefaultCostForIndex(int index) =>
+        index >= 0 && index < DefaultCosts.Length ? DefaultCosts[index] : 200f;
 
-    public string GetNodeNameByIndex(int index)
+    public string GetNodeNameByIndex(int index) =>
+        index >= 0 && index < NodeNames.Length ? NodeNames[index] : "Node";
+
+    /// <summary>
+    /// The price actually charged for a node type. Reads the prefab but applies the same
+    /// default-cost logic as <see cref="BaseNode.Awake"/>, so the affordability check and
+    /// the deduction always agree.
+    /// </summary>
+    public float GetCostForIndex(int index)
     {
-        switch (index)
-        {
-            case 0: return "Traffic Generator";
-            case 1: return "Load Balancer";
-            case 2: return "Compute Node";
-            case 3: return "Firewall";
-            case 4: return "CDN";
-            case 5: return "Storage";
-            case 6: return "Database";
-            case 7: return "Cache";
-            case 8: return "Message Queue";
-            case 9: return "GPU Cluster";
-            case 10: return "Search Engine";
-            case 11: return "Identity Provider";
-            case 12: return "API Gateway";
-            case 13: return "Serverless Function";
-            case 14: return "Dead-Letter Queue";
-            case 15: return "Pub/Sub Topic";
-            case 16: return "Read Replica";
-            default: return "Node";
-        }
+        GameObject prefab = GetPrefabByIndex(index);
+        BaseNode prefabNode = prefab != null ? prefab.GetComponent<BaseNode>() : null;
+        return prefabNode != null ? prefabNode.GetEffectivePurchaseCost() : GetDefaultCostForIndex(index);
     }
 
     public GameObject CreateProceduralNodeInstance(int index, Vector3 position)
@@ -168,33 +164,27 @@ public class NodePlacementManager : MonoBehaviour
     /// </summary>
     public void SelectNodeToPlace(int index)
     {
+        if (index < 0 || index >= NodeTypeCount) return;
+
         if (CampaignManager.Instance != null && !CampaignManager.Instance.IsNodeAllowed(index))
         {
-            string nodeName = GetNodeNameByIndex(index);
-            HUDManager.Instance?.ShowAlert($"Service '{nodeName}' is locked in this scenario!");
-            Debug.LogWarning($"[PLACEMENT LOCKED] Service index {index} ('{nodeName}') is locked for current scenario.");
+            HUDManager.Instance?.ShowAlert($"{GetNodeNameByIndex(index)} is locked in this scenario", AlertType.Warning);
             return;
         }
 
         if (_armedIndex == index)
         {
-            // Toggle off if already selected
             CancelPlacement();
             return;
         }
 
-        // Cancel any existing wiring selection
-        if (_selectedSourceNode != null)
-        {
-            _selectedSourceNode.SetSelected(false);
-            _selectedSourceNode = null;
-        }
+        ClearSelection();
+        HideContextMenu();
 
         _armedIndex = index;
         _armedPrefab = GetPrefabByIndex(index);
 
         HUDManager.Instance?.SetActiveDockSlot(_armedIndex);
-        Debug.Log($"[PLACEMENT MODE] Armed {_armedPrefab?.name ?? "Node"} for placement. Click grid to place, R-Click or ESC to cancel.");
     }
 
     public void CancelPlacement()
@@ -207,229 +197,136 @@ public class NodePlacementManager : MonoBehaviour
 
     private void Update()
     {
-        if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver)
+        bool blocked = HUDManager.Instance != null && HUDManager.Instance.IsInputBlocked;
+        if (blocked || (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver))
         {
-            if (_ghostPreview != null) DestroyGhost();
-            if (_isDragging)
-            {
-                _isDragging = false;
-                _dragSourceNode = null;
-                if (_dragLine != null) _dragLine.enabled = false;
-            }
+            if (_ghostPreview != null) _ghostPreview.SetActive(false);
+            if (_isDragging) EndDrag();
+            _mouseDownOnNode = false;
+            if (_dragLine != null) _dragLine.enabled = false;
             return;
         }
 
         HandleKeyboardInput();
         HandleMouseInput();
         UpdateGhostPreview();
-        UpdateDragLine();
+        UpdateWireLine();
     }
 
     private void HandleKeyboardInput()
     {
-        if (Keyboard.current == null) return;
+        Keyboard kb = Keyboard.current;
+        if (kb == null) return;
 
-        // Number keys (0-9)
-        if (Keyboard.current.digit1Key.wasPressedThisFrame) SelectNodeToPlace(0);
-        if (Keyboard.current.digit2Key.wasPressedThisFrame) SelectNodeToPlace(1);
-        if (Keyboard.current.digit3Key.wasPressedThisFrame) SelectNodeToPlace(2);
-        if (Keyboard.current.digit4Key.wasPressedThisFrame) SelectNodeToPlace(3);
-        if (Keyboard.current.digit5Key.wasPressedThisFrame) SelectNodeToPlace(4);
-        if (Keyboard.current.digit6Key.wasPressedThisFrame) SelectNodeToPlace(5);
-        if (Keyboard.current.digit7Key.wasPressedThisFrame) SelectNodeToPlace(6);
-        if (Keyboard.current.digit8Key.wasPressedThisFrame) SelectNodeToPlace(7);
-        if (Keyboard.current.digit9Key.wasPressedThisFrame) SelectNodeToPlace(8);
-        if (Keyboard.current.digit0Key.wasPressedThisFrame) SelectNodeToPlace(9);
+        // Ctrl is reserved for shortcuts such as Ctrl+Z
+        if (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed) return;
 
-        // Extended letters (Y, U, I, O, P, J, K)
-        if (Keyboard.current.yKey.wasPressedThisFrame) SelectNodeToPlace(10);
-        if (Keyboard.current.uKey.wasPressedThisFrame) SelectNodeToPlace(11);
-        if (Keyboard.current.iKey.wasPressedThisFrame) SelectNodeToPlace(12);
-        if (Keyboard.current.oKey.wasPressedThisFrame) SelectNodeToPlace(13);
-        if (Keyboard.current.pKey.wasPressedThisFrame) SelectNodeToPlace(14);
-        if (Keyboard.current.jKey.wasPressedThisFrame) SelectNodeToPlace(15);
-        if (Keyboard.current.kKey.wasPressedThisFrame) SelectNodeToPlace(16);
+        if (kb.digit1Key.wasPressedThisFrame) SelectNodeToPlace(0);
+        if (kb.digit2Key.wasPressedThisFrame) SelectNodeToPlace(1);
+        if (kb.digit3Key.wasPressedThisFrame) SelectNodeToPlace(2);
+        if (kb.digit4Key.wasPressedThisFrame) SelectNodeToPlace(3);
+        if (kb.digit5Key.wasPressedThisFrame) SelectNodeToPlace(4);
+        if (kb.digit6Key.wasPressedThisFrame) SelectNodeToPlace(5);
+        if (kb.digit7Key.wasPressedThisFrame) SelectNodeToPlace(6);
+        if (kb.digit8Key.wasPressedThisFrame) SelectNodeToPlace(7);
+        if (kb.digit9Key.wasPressedThisFrame) SelectNodeToPlace(8);
+        if (kb.digit0Key.wasPressedThisFrame) SelectNodeToPlace(9);
 
-        if (Keyboard.current.escapeKey.wasPressedThisFrame)
+        if (kb.yKey.wasPressedThisFrame) SelectNodeToPlace(10);
+        if (kb.uKey.wasPressedThisFrame) SelectNodeToPlace(11);
+        if (kb.iKey.wasPressedThisFrame) SelectNodeToPlace(12);
+        if (kb.oKey.wasPressedThisFrame) SelectNodeToPlace(13);
+        if (kb.pKey.wasPressedThisFrame) SelectNodeToPlace(14);
+        if (kb.jKey.wasPressedThisFrame) SelectNodeToPlace(15);
+        if (kb.kKey.wasPressedThisFrame) SelectNodeToPlace(16);
+
+        if ((kb.deleteKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) && _selectedSourceNode != null)
         {
-            CancelAll();
+            SellSelectedNode();
         }
+
+        if (kb.escapeKey.wasPressedThisFrame)
+        {
+            bool hadSomething = _armedIndex >= 0 || _selectedSourceNode != null || _contextMenu != null;
+            CancelAll();
+            if (!hadSomething) HUDManager.Instance?.TogglePauseMenu();
+        }
+    }
+
+    private bool PointerOverUI => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+
+    private bool RaycastScene(out RaycastHit hit)
+    {
+        hit = default;
+        if (Camera.main == null || Mouse.current == null) return false;
+        Ray ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
+        return Physics.Raycast(ray, out hit, 500f);
     }
 
     private void HandleMouseInput()
     {
-        if (Mouse.current == null) return;
+        Mouse mouse = Mouse.current;
+        if (mouse == null) return;
 
         // Right click: context menu on node, or cancel
-        if (Mouse.current.rightButton.wasPressedThisFrame)
+        if (mouse.rightButton.wasPressedThisFrame)
         {
-            // Check if right-clicking on a node
-            if (EventSystem.current == null || !EventSystem.current.IsPointerOverGameObject())
+            if (!PointerOverUI && _armedIndex < 0 && RaycastScene(out RaycastHit hit))
             {
-                Vector2 mousePos = Mouse.current.position.ReadValue();
-                Ray ray = Camera.main.ScreenPointToRay(mousePos);
-                if (Physics.Raycast(ray, out RaycastHit hit))
+                BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
+                if (hitNode != null)
                 {
-                    BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
-                    if (hitNode != null && hitNode.PurchaseCost > 0)
-                    {
-                        ShowContextMenu(hitNode, mousePos);
-                        return;
-                    }
+                    ShowContextMenu(hitNode, mouse.position.ReadValue());
+                    return;
                 }
             }
-            HideContextMenu();
             CancelAll();
             return;
         }
 
         // Left mouse button DOWN
-        if (Mouse.current.leftButton.wasPressedThisFrame)
+        if (mouse.leftButton.wasPressedThisFrame)
         {
+            if (PointerOverUI) return;
             HideContextMenu();
 
-            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-                return;
+            if (!RaycastScene(out RaycastHit hit)) return;
+            BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
 
-            Vector2 mousePos = Mouse.current.position.ReadValue();
-            Ray ray = Camera.main.ScreenPointToRay(mousePos);
-
-            if (Physics.Raycast(ray, out RaycastHit hit))
+            if (_armedIndex >= 0)
             {
-                BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
-
-                if (_armedIndex >= 0)
-                {
-                    // Placement mode
-                    if (hitNode != null)
-                    {
-                        Debug.LogWarning($"[PLACEMENT BLOCKED] Cannot place node on top of existing node '{hitNode.NodeName}'!");
-                        HUDManager.Instance?.ShowAlert("Cannot place node on top of existing node!");
-                        return;
-                    }
-
-                    Vector3 targetPos = new Vector3(Mathf.Round(hit.point.x), 0.5f, Mathf.Round(hit.point.z));
-                    if (IsPositionOccupied(targetPos))
-                    {
-                        Debug.LogWarning($"[PLACEMENT BLOCKED] Position {targetPos} is already occupied by a node!");
-                        HUDManager.Instance?.ShowAlert("Grid position already occupied!");
-                        return;
-                    }
-
-                    float cost = _armedPrefab != null
-                        ? (_armedPrefab.GetComponent<BaseNode>()?.PurchaseCost ?? GetDefaultCostForIndex(_armedIndex))
-                        : GetDefaultCostForIndex(_armedIndex);
-
-                    if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.Budget < cost)
-                    {
-                        string nodeDisplayName = _armedPrefab != null ? _armedPrefab.name : GetNodeNameByIndex(_armedIndex);
-                        Debug.LogWarning($"[BUDGET] Cannot afford {nodeDisplayName}! Needed: ${cost:N0}, Current: ${NetworkTelemetry.Instance.Budget:N0}");
-                        HUDManager.Instance?.ShowAlert($"Insufficient Budget! Needed ${cost:N0}");
-                        return;
-                    }
-
-                    GameObject spawnedObj = _armedPrefab != null
-                        ? Instantiate(_armedPrefab, targetPos, Quaternion.identity)
-                        : CreateProceduralNodeInstance(_armedIndex, targetPos);
-
-                    BaseNode spawnedNode = spawnedObj.GetComponent<BaseNode>();
-                    if (spawnedNode != null)
-                    {
-                        NetworkTelemetry.Instance?.DeductCost(spawnedNode.PurchaseCost);
-                        UndoManager.Instance?.RecordPlacement(spawnedObj, spawnedNode.PurchaseCost);
-                    }
-                    string placedName = _armedPrefab != null ? _armedPrefab.name : GetNodeNameByIndex(_armedIndex);
-                    Debug.Log($"[PLACEMENT] Deployed {placedName} at {targetPos} for ${cost:N0}.");
-
-                    // Apply wave scaling to newly placed generators
-                    if (spawnedNode is TrafficGeneratorNode && WaveManager.Instance != null)
-                        WaveManager.Instance.ApplyWaveScaling();
-
-                    bool keepArmed = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
-                    if (!keepArmed)
-                        CancelPlacement();
-                }
-                else if (hitNode != null)
-                {
-                    // Start potential drag-to-wire
-                    _mouseDownOnNode = true;
-                    _dragSourceNode = hitNode;
-                    _dragStartScreenPos = Mouse.current.position.ReadValue();
-                }
-                else
-                {
-                    // Clicked empty ground: deselect
-                    if (_selectedSourceNode != null)
-                    {
-                        _selectedSourceNode.SetSelected(false);
-                        _selectedSourceNode = null;
-                        HUDManager.Instance?.HideNodeInspector();
-                    }
-                }
+                TryPlaceArmedNode(hit, hitNode);
+            }
+            else if (hitNode != null)
+            {
+                _mouseDownOnNode = true;
+                _dragSourceNode = hitNode;
+                _dragStartScreenPos = mouse.position.ReadValue();
+            }
+            else
+            {
+                ClearSelection();
             }
         }
 
         // Left mouse button UP
-        if (Mouse.current.leftButton.wasReleasedThisFrame)
+        if (mouse.leftButton.wasReleasedThisFrame)
         {
             if (_isDragging && _dragSourceNode != null)
             {
-                // Check if released over a different node
-                Vector2 mousePos = Mouse.current.position.ReadValue();
-                Ray ray = Camera.main.ScreenPointToRay(mousePos);
-                if (Physics.Raycast(ray, out RaycastHit hit))
+                if (RaycastScene(out RaycastHit hit))
                 {
                     BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
                     if (hitNode != null && hitNode != _dragSourceNode)
                     {
-                        if (!ValidateConnection(_dragSourceNode, hitNode, out string reason))
-                        {
-                            Debug.LogWarning($"[WIRING REJECTED] {reason}");
-                            HUDManager.Instance?.ShowAlert(reason);
-                            VFXManager.Instance?.SpawnDropEffect(hitNode.transform.position);
-                        }
-                        else
-                        {
-                            _dragSourceNode.OutputNodes.Add(hitNode);
-                            CreateCableVisual(_dragSourceNode, hitNode);
-                            UndoManager.Instance?.RecordWire(_dragSourceNode, hitNode);
-                            Debug.Log($"[WIRING] Drag-connected {_dragSourceNode.NodeName} -> {hitNode.NodeName}");
-                        }
+                        TryWire(_dragSourceNode, hitNode);
                     }
                 }
                 EndDrag();
             }
             else if (_mouseDownOnNode && _dragSourceNode != null)
             {
-                // Simple click (no drag) - existing select/wire behavior
-                BaseNode clickedNode = _dragSourceNode;
-
-                if (_selectedSourceNode == null)
-                {
-                    _selectedSourceNode = clickedNode;
-                    _selectedSourceNode.SetSelected(true);
-                    HUDManager.Instance?.ShowNodeInspector(clickedNode);
-                    Debug.Log($"[SELECTED] {_selectedSourceNode.NodeName}. Click target node to wire, or drag to connect.");
-                }
-                else if (_selectedSourceNode != clickedNode)
-                {
-                    if (!ValidateConnection(_selectedSourceNode, clickedNode, out string reason))
-                    {
-                        Debug.LogWarning($"[WIRING REJECTED] {reason}");
-                        HUDManager.Instance?.ShowAlert(reason);
-                        VFXManager.Instance?.SpawnDropEffect(clickedNode.transform.position);
-                    }
-                    else
-                    {
-                        _selectedSourceNode.OutputNodes.Add(clickedNode);
-                        CreateCableVisual(_selectedSourceNode, clickedNode);
-                        UndoManager.Instance?.RecordWire(_selectedSourceNode, clickedNode);
-                        Debug.Log($"[WIRING] Connected {_selectedSourceNode.NodeName} -> {clickedNode.NodeName}");
-                    }
-                    _selectedSourceNode.SetSelected(false);
-                    _selectedSourceNode = null;
-                    HUDManager.Instance?.HideNodeInspector();
-                }
+                HandleNodeClick(_dragSourceNode);
             }
 
             _mouseDownOnNode = false;
@@ -437,73 +334,184 @@ public class NodePlacementManager : MonoBehaviour
         }
 
         // Detect drag threshold while holding
-        if (_mouseDownOnNode && !_isDragging && _dragSourceNode != null && Mouse.current.leftButton.isPressed)
+        if (_mouseDownOnNode && !_isDragging && _dragSourceNode != null && mouse.leftButton.isPressed)
         {
-            Vector2 currentPos = Mouse.current.position.ReadValue();
-            if (Vector2.Distance(currentPos, _dragStartScreenPos) > DragThreshold)
+            if (Vector2.Distance(mouse.position.ReadValue(), _dragStartScreenPos) > DragThreshold)
             {
                 StartDrag();
             }
         }
     }
 
+    private void HandleNodeClick(BaseNode clickedNode)
+    {
+        if (_selectedSourceNode == null)
+        {
+            Select(clickedNode);
+        }
+        else if (_selectedSourceNode == clickedNode)
+        {
+            ClearSelection();
+        }
+        else
+        {
+            // Second click on another node wires selected → clicked
+            BaseNode source = _selectedSourceNode;
+            bool wired = TryWire(source, clickedNode);
+            if (wired)
+            {
+                // Keep the source selected so several outputs can be wired in a row
+                HUDManager.Instance?.UpdateNodeInspector();
+            }
+        }
+    }
+
+    private void Select(BaseNode node)
+    {
+        ClearSelection();
+        _selectedSourceNode = node;
+        node.SetSelected(true);
+        HUDManager.Instance?.ShowNodeInspector(node);
+    }
+
+    public void ClearSelection()
+    {
+        if (_selectedSourceNode != null) _selectedSourceNode.SetSelected(false);
+        _selectedSourceNode = null;
+        HUDManager.Instance?.HideNodeInspector();
+    }
+
+    private void TryPlaceArmedNode(RaycastHit hit, BaseNode hitNode)
+    {
+        if (hitNode != null)
+        {
+            HUDManager.Instance?.ShowAlert("Cannot place on top of another node", AlertType.Warning);
+            return;
+        }
+
+        Vector3 targetPos = SnapToGrid(hit.point);
+        if (IsPositionOccupied(targetPos))
+        {
+            HUDManager.Instance?.ShowAlert("Too close to another node", AlertType.Warning);
+            return;
+        }
+
+        float cost = GetCostForIndex(_armedIndex);
+        if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.Budget < cost)
+        {
+            HUDManager.Instance?.ShowAlert($"Insufficient budget — {GetNodeNameByIndex(_armedIndex)} costs ${cost:N0}", AlertType.Danger);
+            return;
+        }
+
+        GameObject spawnedObj = _armedPrefab != null
+            ? Instantiate(_armedPrefab, targetPos, Quaternion.identity)
+            : CreateProceduralNodeInstance(_armedIndex, targetPos);
+        spawnedObj.name = GetNodeNameByIndex(_armedIndex);
+
+        BaseNode spawnedNode = spawnedObj.GetComponent<BaseNode>();
+        if (spawnedNode != null)
+        {
+            spawnedNode.PurchaseCost = cost;
+            NetworkTelemetry.Instance?.DeductCost(cost);
+            UndoManager.Instance?.RecordPlacement(spawnedObj, cost);
+
+            if (cost > 0f)
+                VFXManager.Instance?.SpawnFloatingText(targetPos, $"-${cost:N0}", new Color(0.98f, 0.57f, 0.24f));
+
+            if (spawnedNode is TrafficGeneratorNode gen)
+                WaveManager.Instance?.ApplyTo(gen);
+        }
+
+        Debug.Log($"[PLACEMENT] Deployed {spawnedObj.name} at {targetPos} for ${cost:N0}.");
+        HUDManager.Instance?.NotifyTopologyChanged();
+
+        bool keepArmed = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
+        if (!keepArmed) CancelPlacement();
+    }
+
+    private static Vector3 SnapToGrid(Vector3 point) =>
+        new Vector3(Mathf.Round(point.x), 0.5f, Mathf.Round(point.z));
+
+    /// <summary>Validates and creates a connection. Returns true on success.</summary>
+    public bool TryWire(BaseNode source, BaseNode target)
+    {
+        if (!ValidateConnection(source, target, out string reason))
+        {
+            HUDManager.Instance?.ShowAlert(reason, AlertType.Danger);
+            if (target != null) VFXManager.Instance?.SpawnFloatingText(target.transform.position, "INVALID", new Color(0.94f, 0.27f, 0.27f), true);
+            return false;
+        }
+
+        source.ConnectTo(target);
+        UndoManager.Instance?.RecordWire(source, target);
+        Debug.Log($"[WIRING] Connected {source.NodeName} -> {target.NodeName}");
+        HUDManager.Instance?.NotifyTopologyChanged();
+        return true;
+    }
+
     public void CancelAll()
     {
         CancelPlacement();
-        if (_selectedSourceNode != null)
-        {
-            _selectedSourceNode.SetSelected(false);
-            _selectedSourceNode = null;
-        }
-        HUDManager.Instance?.HideNodeInspector();
+        HideContextMenu();
+        ClearSelection();
+        if (_isDragging) EndDrag();
     }
 
     public void UpgradeSelectedNode()
     {
-        if (_selectedSourceNode != null)
-        {
-            _selectedSourceNode.TryUpgrade();
-        }
+        if (_selectedSourceNode != null) _selectedSourceNode.TryUpgrade();
     }
 
     public void SellSelectedNode()
     {
-        if (_selectedSourceNode != null)
-        {
-            BaseNode nodeToSell = _selectedSourceNode;
-            _selectedSourceNode = null;
-            HUDManager.Instance?.HideNodeInspector();
-            nodeToSell.Decommission();
-        }
+        if (_selectedSourceNode == null) return;
+        BaseNode nodeToSell = _selectedSourceNode;
+        ClearSelection();
+        nodeToSell.Decommission();
+        HUDManager.Instance?.NotifyTopologyChanged();
+    }
+
+    public void DisconnectSelectedNode()
+    {
+        if (_selectedSourceNode == null) return;
+        int removed = _selectedSourceNode.DisconnectAllOutputs();
+        HUDManager.Instance?.ShowAlert(removed > 0
+            ? $"Removed {removed} outgoing connection(s) from {_selectedSourceNode.NodeName}"
+            : $"{_selectedSourceNode.NodeName} has no outgoing connections", AlertType.Info);
+        HUDManager.Instance?.UpdateNodeInspector();
+        HUDManager.Instance?.NotifyTopologyChanged();
+    }
+
+    /// <summary>Called when a node disappears outside the normal sell flow (undo, autoscaler).</summary>
+    public void NotifyNodeRemoved(BaseNode node)
+    {
+        if (node == null) return;
+        if (_selectedSourceNode == node) ClearSelection();
+        if (_contextNode == node) HideContextMenu();
+        if (_dragSourceNode == node) EndDrag();
     }
 
     /// <summary>
-    /// Checks whether an existing BaseNode is located within the minimum proximity threshold.
+    /// Checks whether an existing node is within the minimum spacing of a position.
     /// </summary>
-    public bool IsPositionOccupied(Vector3 position, float radius = 0.85f)
+    public bool IsPositionOccupied(Vector3 position, float radius = -1f)
     {
-        BaseNode[] allNodes = FindObjectsByType<BaseNode>(FindObjectsSortMode.None);
-        foreach (var node in allNodes)
+        if (radius < 0f) radius = MinNodeSpacing;
+        var nodes = BaseNode.AllNodes;
+        for (int i = 0; i < nodes.Count; i++)
         {
-            // Skip the ghost preview to prevent it from blocking its own placement
-            if (_ghostPreview != null && node.gameObject == _ghostPreview)
-                continue;
-
+            BaseNode node = nodes[i];
+            if (node == null) continue;
             Vector3 nodePos = node.transform.position;
             nodePos.y = position.y;
-            if (Vector3.Distance(nodePos, position) < radius)
-            {
-                return true;
-            }
+            if (Vector3.Distance(nodePos, position) < radius) return true;
         }
         return false;
     }
 
     public void CreateCableVisual(BaseNode fromNode, BaseNode toNode)
     {
-        GameObject cableObj = new GameObject($"Cable_{fromNode.NodeName}_to_{toNode.NodeName}");
-        CableLink cable = cableObj.AddComponent<CableLink>();
-        cable.Initialize(fromNode, toNode, CableMaterial);
+        CableLink.Create(fromNode, toNode);
     }
 
     /// <summary>
@@ -529,44 +537,44 @@ public class NodePlacementManager : MonoBehaviour
             return false;
         }
 
+        if (target is TrafficGeneratorNode)
+        {
+            reason = "Traffic Generators are ingress sources — nothing can route traffic into them.";
+            return false;
+        }
+
+        if (source.IsTerminal)
+        {
+            reason = $"{source.NodeName} is a terminal data store: it completes requests and never forwards them.";
+            return false;
+        }
+
+        if (target.OutputNodes.Contains(source))
+        {
+            reason = $"Routing loop: {target.NodeName} already sends traffic to {source.NodeName}.";
+            return false;
+        }
+
         // Rule 1: Ingress traffic cannot bypass security/routing to hit data tier directly
-        if (source is TrafficGeneratorNode)
+        if (source is TrafficGeneratorNode &&
+            (target is DatabaseNode || target is ReadReplicaNode || target is StorageNode || target is SearchEngineNode))
         {
-            if (target is DatabaseNode || target is ReadReplicaNode || target is StorageNode || target is SearchEngineNode)
-            {
-                reason = "Tier Violation: Public Ingress cannot connect directly to internal Databases or Storage. Route through a Firewall, API Gateway, or Load Balancer first.";
-                return false;
-            }
+            reason = "Tier violation: public ingress cannot reach the data tier directly. Route through a Firewall, API Gateway or Load Balancer first.";
+            return false;
         }
 
-        // Rule 2: Load Balancers operate at Layer 7 / HTTP. Cannot connect directly to raw DB or Storage without Compute/Cache
-        if (source is LoadBalancerNode)
+        // Rule 2: Load Balancers cannot connect straight to raw DB or Storage
+        if (source is LoadBalancerNode && (target is DatabaseNode || target is StorageNode))
         {
-            if (target is DatabaseNode || target is StorageNode)
-            {
-                reason = "Tier Violation: Load Balancers cannot wire directly to Databases or Storage. Connect through a Compute Node, Serverless, or Cache.";
-                return false;
-            }
+            reason = "Tier violation: Load Balancers can't wire directly to Databases or Storage. Put a Compute, Serverless or Cache node in between.";
+            return false;
         }
 
-        // Rule 3: Data persistence tier cannot route traffic backwards into Ingress
-        if (source is DatabaseNode || source is StorageNode || source is ReadReplicaNode)
+        // Rule 3: Dead-Letter Queues only re-drive into workers
+        if (source is DeadLetterQueueNode && !(target is ComputeNode || target is ServerlessNode || target is MessageQueueNode))
         {
-            if (target is TrafficGeneratorNode)
-            {
-                reason = "Topology Error: Data persistence tier cannot route traffic backwards into Ingress.";
-                return false;
-            }
-        }
-
-        // Rule 4: Dead-Letter Queue is a terminal sink for failed/dropped payloads
-        if (source is DeadLetterQueueNode)
-        {
-            if (target is TrafficGeneratorNode)
-            {
-                reason = "Topology Error: Dead-Letter Queue cannot route backwards into Ingress.";
-                return false;
-            }
+            reason = "A Dead-Letter Queue can only re-drive failed requests into Compute, Serverless or a Message Queue.";
+            return false;
         }
 
         reason = string.Empty;
@@ -577,53 +585,34 @@ public class NodePlacementManager : MonoBehaviour
 
     private void UpdateGhostPreview()
     {
-        if (_armedIndex < 0 || Mouse.current == null)
+        if (_armedIndex < 0 || Mouse.current == null || PointerOverUI)
         {
             if (_ghostPreview != null) _ghostPreview.SetActive(false);
             return;
         }
 
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-        {
-            if (_ghostPreview != null) _ghostPreview.SetActive(false);
-            return;
-        }
-
-        string expectedGhostName = _armedPrefab != null ? $"Ghost_{_armedPrefab.name}" : $"Ghost_{GetNodeNameByIndex(_armedIndex)}";
-        // Lazy-create ghost when armed node changes
-        if (_ghostPreview == null || _ghostPreview.name != expectedGhostName)
+        if (_ghostPreview == null || _ghostIndex != _armedIndex)
         {
             DestroyGhost();
             CreateGhost();
         }
 
-        Vector2 mousePos = Mouse.current.position.ReadValue();
-        Ray ray = Camera.main.ScreenPointToRay(mousePos);
-
-        if (Physics.Raycast(ray, out RaycastHit hit))
+        if (RaycastScene(out RaycastHit hit))
         {
-            Vector3 targetPos = new Vector3(Mathf.Round(hit.point.x), 0.5f, Mathf.Round(hit.point.z));
+            Vector3 targetPos = SnapToGrid(hit.point);
             _ghostPreview.transform.position = targetPos;
             _ghostPreview.SetActive(true);
 
-            // Validity check
-            bool occupied = IsPositionOccupied(targetPos);
-            float cost = _armedPrefab != null
-                ? (_armedPrefab.GetComponent<BaseNode>()?.PurchaseCost ?? GetDefaultCostForIndex(_armedIndex))
-                : GetDefaultCostForIndex(_armedIndex);
-            bool canAfford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= cost;
+            bool occupied = hit.collider.GetComponentInParent<BaseNode>() != null || IsPositionOccupied(targetPos);
+            bool canAfford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= GetCostForIndex(_armedIndex);
             bool valid = !occupied && canAfford;
 
-            Color ghostColor = valid
-                ? new Color(0.2f, 1f, 0.4f, 0.35f)
-                : new Color(1f, 0.2f, 0.2f, 0.35f);
-
-            if (_ghostMaterials != null)
+            float pulse = 0.30f + 0.08f * Mathf.Sin(Time.unscaledTime * 5f);
+            if (_ghostMaterial != null)
             {
-                foreach (var mat in _ghostMaterials)
-                {
-                    if (mat != null) mat.color = ghostColor;
-                }
+                _ghostMaterial.color = valid
+                    ? new Color(0.2f, 1f, 0.5f, pulse)
+                    : new Color(1f, 0.25f, 0.25f, pulse);
             }
         }
         else
@@ -632,49 +621,50 @@ public class NodePlacementManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Builds a purely visual copy of the armed node. The copy is instantiated under an
+    /// inactive parent so no node script ever runs (no upkeep, no registry entry).
+    /// </summary>
     private void CreateGhost()
     {
-        string ghostName = _armedPrefab != null ? $"Ghost_{_armedPrefab.name}" : $"Ghost_{GetNodeNameByIndex(_armedIndex)}";
+        GameObject holder = new GameObject("GhostHolder");
+        holder.SetActive(false);
+
+        GameObject ghost;
         if (_armedPrefab != null)
         {
-            _ghostPreview = Instantiate(_armedPrefab);
+            ghost = Instantiate(_armedPrefab, holder.transform);
         }
         else
         {
-            _ghostPreview = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ghost = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ghost.transform.SetParent(holder.transform, false);
         }
-        _ghostPreview.name = ghostName;
+        ghost.name = $"Ghost_{GetNodeNameByIndex(_armedIndex)}";
 
-        // Disable all behaviors so it's purely visual
-        foreach (var comp in _ghostPreview.GetComponentsInChildren<MonoBehaviour>())
-            comp.enabled = false;
+        // Reverse order so dependent components go before the ones they depend on.
+        MonoBehaviour[] behaviours = ghost.GetComponentsInChildren<MonoBehaviour>(true);
+        for (int i = behaviours.Length - 1; i >= 0; i--) DestroyImmediate(behaviours[i]);
+        foreach (var col in ghost.GetComponentsInChildren<Collider>(true)) DestroyImmediate(col);
 
-        // Remove colliders so it doesn't interfere with raycasting
-        foreach (var col in _ghostPreview.GetComponentsInChildren<Collider>())
-            Destroy(col);
-
-        // Destroy any floating labels created by BaseNode.Awake
-        foreach (var canvas in _ghostPreview.GetComponentsInChildren<Canvas>())
-            Destroy(canvas.gameObject);
-
-        // Make all renderers transparent
-        _ghostRenderers = _ghostPreview.GetComponentsInChildren<Renderer>();
-        _ghostMaterials = new Material[_ghostRenderers.Length];
-        for (int i = 0; i < _ghostRenderers.Length; i++)
+        if (_ghostMaterial == null)
         {
-            Material mat = new Material(_ghostRenderers[i].material);
-            // URP transparency setup
-            mat.SetFloat("_Surface", 1);
-            mat.SetFloat("_Blend", 0);
-            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            mat.SetInt("_ZWrite", 0);
-            mat.renderQueue = 3000;
-            mat.color = new Color(0.2f, 1f, 0.4f, 0.35f);
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            _ghostRenderers[i].material = mat;
-            _ghostMaterials[i] = mat;
+            _ghostMaterial = new Material(UIFactory.UnlitMaterial) { name = "GhostPreview" };
         }
+
+        foreach (var rend in ghost.GetComponentsInChildren<Renderer>(true))
+        {
+            Material[] mats = new Material[rend.sharedMaterials.Length];
+            for (int i = 0; i < mats.Length; i++) mats[i] = _ghostMaterial;
+            rend.sharedMaterials = mats;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        ghost.transform.SetParent(null, true);
+        Destroy(holder);
+
+        _ghostPreview = ghost;
+        _ghostIndex = _armedIndex;
     }
 
     private void DestroyGhost()
@@ -682,79 +672,82 @@ public class NodePlacementManager : MonoBehaviour
         if (_ghostPreview != null)
         {
             Destroy(_ghostPreview);
-            _ghostPreview = null;
-            _ghostRenderers = null;
-            _ghostMaterials = null;
         }
+        _ghostPreview = null;
+        _ghostIndex = -1;
     }
 
-    // ─── Drag-to-Wire System ──────────────────────────
+    private void OnDestroy()
+    {
+        if (_ghostMaterial != null) Destroy(_ghostMaterial);
+    }
+
+    // ─── Wire Preview Line (drag, or hover while a node is selected) ───
 
     private void StartDrag()
     {
         _isDragging = true;
-
-        // Deselect any existing selection
-        if (_selectedSourceNode != null)
-        {
-            _selectedSourceNode.SetSelected(false);
-            _selectedSourceNode = null;
-            HUDManager.Instance?.HideNodeInspector();
-        }
-
-        // Show visual drag line
-        if (_dragLine == null)
-        {
-            GameObject lineObj = new GameObject("DragLine");
-            _dragLine = lineObj.AddComponent<LineRenderer>();
-            _dragLine.useWorldSpace = true;
-            _dragLine.positionCount = 2;
-            _dragLine.startWidth = 0.06f;
-            _dragLine.endWidth = 0.06f;
-            _dragLine.alignment = LineAlignment.View;
-
-            Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader == null) shader = Shader.Find("Sprites/Default");
-            Material lineMat = new Material(shader);
-            lineMat.color = new Color(0.22f, 0.82f, 1f, 0.8f);
-            _dragLine.material = lineMat;
-            _dragLine.startColor = new Color(0.22f, 0.82f, 1f, 0.8f);
-            _dragLine.endColor = new Color(0.22f, 0.82f, 1f, 0.4f);
-        }
+        if (_selectedSourceNode != null && _selectedSourceNode != _dragSourceNode) ClearSelection();
+        EnsureWireLine();
     }
 
-    private void UpdateDragLine()
+    private void EnsureWireLine()
     {
-        if (!_isDragging || _dragSourceNode == null || _dragLine == null || Mouse.current == null)
+        if (_dragLine != null) return;
+        GameObject lineObj = new GameObject("WirePreviewLine");
+        _dragLine = lineObj.AddComponent<LineRenderer>();
+        _dragLine.useWorldSpace = true;
+        _dragLine.positionCount = 2;
+        _dragLine.startWidth = 0.07f;
+        _dragLine.endWidth = 0.05f;
+        _dragLine.alignment = LineAlignment.View;
+        _dragLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        _dragLine.material = UIFactory.UnlitMaterial;
+        _dragLine.enabled = false;
+    }
+
+    private void UpdateWireLine()
+    {
+        BaseNode source = _isDragging ? _dragSourceNode : _selectedSourceNode;
+        if (source == null || Mouse.current == null || PointerOverUI)
         {
             if (_dragLine != null) _dragLine.enabled = false;
             return;
         }
 
-        _dragLine.enabled = true;
-        Vector3 startPos = _dragSourceNode.transform.position + Vector3.up * 0.5f;
-        Vector2 mousePos = Mouse.current.position.ReadValue();
-        Ray ray = Camera.main.ScreenPointToRay(mousePos);
-
         Vector3 endPos;
-        if (Physics.Raycast(ray, out RaycastHit hit))
-        {
-            BaseNode hitNode = hit.collider.GetComponentInParent<BaseNode>();
-            endPos = hitNode != null ? hitNode.transform.position + Vector3.up * 0.5f : hit.point;
+        Color lineColor = new Color(0.22f, 0.82f, 1f, 0.7f);
+        BaseNode hoverNode = null;
 
-            // Color: green if over a valid target, cyan otherwise
-            Color lineColor = (hitNode != null && hitNode != _dragSourceNode)
-                ? new Color(0.2f, 1f, 0.4f, 0.8f)
-                : new Color(0.22f, 0.82f, 1f, 0.6f);
-            _dragLine.startColor = lineColor;
-            _dragLine.endColor = lineColor * 0.6f;
+        if (RaycastScene(out RaycastHit hit))
+        {
+            hoverNode = hit.collider.GetComponentInParent<BaseNode>();
+            endPos = hoverNode != null ? hoverNode.transform.position + Vector3.up * 0.15f : hit.point;
         }
         else
         {
+            Ray ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
             endPos = ray.GetPoint(20f);
         }
 
-        _dragLine.SetPosition(0, startPos);
+        // When only selected (not dragging), the line appears only while hovering a potential target.
+        if (!_isDragging && (hoverNode == null || hoverNode == source))
+        {
+            if (_dragLine != null) _dragLine.enabled = false;
+            return;
+        }
+
+        if (hoverNode != null && hoverNode != source)
+        {
+            bool ok = ValidateConnection(source, hoverNode, out _);
+            lineColor = ok ? new Color(0.2f, 1f, 0.45f, 0.9f) : new Color(1f, 0.3f, 0.3f, 0.9f);
+        }
+
+        EnsureWireLine();
+        _dragLine.enabled = true;
+        _dragLine.startColor = lineColor;
+        _dragLine.endColor = new Color(lineColor.r, lineColor.g, lineColor.b, lineColor.a * 0.5f);
+        _dragLine.SetPosition(0, source.transform.position + Vector3.up * 0.15f);
         _dragLine.SetPosition(1, endPos);
     }
 
@@ -763,100 +756,94 @@ public class NodePlacementManager : MonoBehaviour
         _isDragging = false;
         _mouseDownOnNode = false;
         _dragSourceNode = null;
-        if (_dragLine != null)
-        {
-            Destroy(_dragLine.gameObject);
-            _dragLine = null;
-        }
+        if (_dragLine != null) _dragLine.enabled = false;
     }
 
     // ─── Right-Click Context Menu ─────────────────────
 
     private void ShowContextMenu(BaseNode node, Vector2 screenPos)
     {
+        HideContextMenu();
         _contextNode = node;
 
-        if (_contextMenu != null) Destroy(_contextMenu);
-
-        Canvas canvas = FindAnyObjectByType<Canvas>();
+        Canvas canvas = HUDManager.Instance != null ? HUDManager.Instance.OverlayCanvas : null;
         if (canvas == null) return;
 
-        _contextMenu = new GameObject("ContextMenu", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        _contextMenu.transform.SetParent(canvas.transform, false);
+        Image menuBg = UIFactory.CreatePanel(canvas.transform, "ContextMenu", UIFactory.Panel);
+        UIFactory.AddOutline(menuBg, UIFactory.Border);
+        _contextMenu = menuBg.gameObject;
 
-        RectTransform menuRt = _contextMenu.GetComponent<RectTransform>();
-        menuRt.anchorMin = new Vector2(0f, 0f);
-        menuRt.anchorMax = new Vector2(0f, 0f);
+        RectTransform menuRt = menuBg.rectTransform;
+        menuRt.anchorMin = Vector2.zero;
+        menuRt.anchorMax = Vector2.zero;
         menuRt.pivot = new Vector2(0f, 1f);
-        menuRt.position = (Vector3)screenPos;
-        menuRt.sizeDelta = new Vector2(180f, 0f); // Height auto from layout
+        menuRt.sizeDelta = new Vector2(220f, 0f);
 
-        UnityEngine.UI.Image menuBg = _contextMenu.GetComponent<UnityEngine.UI.Image>();
-        menuBg.color = new Color(0.04f, 0.06f, 0.12f, 0.96f);
-
-        var vlg = _contextMenu.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(4, 4, 4, 4);
-        vlg.spacing = 3f;
+        var vlg = _contextMenu.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(6, 6, 6, 6);
+        vlg.spacing = 4f;
         vlg.childControlWidth = true;
         vlg.childControlHeight = true;
         vlg.childForceExpandWidth = true;
         vlg.childForceExpandHeight = false;
 
-        var fitter = _contextMenu.AddComponent<UnityEngine.UI.ContentSizeFitter>();
-        fitter.verticalFit = UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
+        var fitter = _contextMenu.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-        // Upgrade button
+        TextMeshProUGUI title = UIFactory.CreateText(_contextMenu.transform, "Title",
+            $"<color={UIFactory.Hex(node.NodeColor)}><b>{node.NodeName}</b></color>  <color={UIFactory.HexGold}><size=80%>T{node.Tier}</size></color>", 13f);
+        title.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
+        title.margin = new Vector4(6f, 0f, 0f, 0f);
+
         if (node.CanUpgrade)
         {
-            CreateContextButton($"Upgrade to T{node.Tier + 1} (${node.UpgradeCost:F0})", new Color(0.08f, 0.25f, 0.42f, 0.95f), () =>
+            AddContextButton($"Upgrade to T{node.Tier + 1}  (${node.UpgradeCost:N0})", new Color(0.08f, 0.30f, 0.50f), () =>
             {
                 node.TryUpgrade();
                 HideContextMenu();
             });
         }
 
-        // Sell button
-        CreateContextButton($"Decommission (+${node.SellRefund:F0})", new Color(0.24f, 0.08f, 0.12f, 0.95f), () =>
+        if (node.ValidOutputCount > 0)
         {
-            if (_selectedSourceNode == node)
+            AddContextButton($"Disconnect outputs  ({node.ValidOutputCount})", new Color(0.18f, 0.22f, 0.32f), () =>
             {
-                _selectedSourceNode.SetSelected(false);
-                _selectedSourceNode = null;
-                HUDManager.Instance?.HideNodeInspector();
-            }
+                int n = node.DisconnectAllOutputs();
+                HUDManager.Instance?.ShowAlert($"Removed {n} connection(s) from {node.NodeName}", AlertType.Info);
+                HUDManager.Instance?.UpdateNodeInspector();
+                HUDManager.Instance?.NotifyTopologyChanged();
+                HideContextMenu();
+            });
+        }
+
+        string sellLabel = node.SellRefund > 0f ? $"Decommission  (+${node.SellRefund:N0})" : "Remove";
+        AddContextButton(sellLabel, new Color(0.38f, 0.10f, 0.14f), () =>
+        {
+            NotifyNodeRemoved(node);
             node.Decommission();
+            HUDManager.Instance?.NotifyTopologyChanged();
             HideContextMenu();
         });
+
+        // Position at the cursor, kept fully on screen.
+        Canvas.ForceUpdateCanvases();
+        LayoutRebuilder.ForceRebuildLayoutImmediate(menuRt);
+        float scale = canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+        Vector2 local = screenPos / scale;
+        Vector2 canvasSize = ((RectTransform)canvas.transform).rect.size;
+        float h = menuRt.rect.height;
+        local.x = Mathf.Clamp(local.x + 6f, 4f, canvasSize.x - menuRt.rect.width - 4f);
+        local.y = Mathf.Clamp(local.y - 6f, h + 4f, canvasSize.y - 4f);
+        menuRt.anchoredPosition = local;
+        _contextMenu.transform.SetAsLastSibling();
     }
 
-    private void CreateContextButton(string text, Color bgColor, UnityEngine.Events.UnityAction onClick)
+    private void AddContextButton(string text, Color bgColor, UnityEngine.Events.UnityAction onClick)
     {
-        GameObject btnObj = new GameObject("CtxBtn", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button), typeof(UnityEngine.UI.LayoutElement));
-        btnObj.transform.SetParent(_contextMenu.transform, false);
-
-        UnityEngine.UI.Image img = btnObj.GetComponent<UnityEngine.UI.Image>();
-        img.color = bgColor;
-
-        UnityEngine.UI.LayoutElement le = btnObj.GetComponent<UnityEngine.UI.LayoutElement>();
-        le.preferredHeight = 32f;
-
-        UnityEngine.UI.Button btn = btnObj.GetComponent<UnityEngine.UI.Button>();
-        btn.onClick.AddListener(onClick);
-
-        // Find a text template or create basic text
-        GameObject textObj = new GameObject("Text", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI));
-        textObj.transform.SetParent(btnObj.transform, false);
-        RectTransform trt = textObj.GetComponent<RectTransform>();
-        trt.anchorMin = Vector2.zero;
-        trt.anchorMax = Vector2.one;
-        trt.sizeDelta = Vector2.zero;
-
-        TMPro.TextMeshProUGUI tmp = textObj.GetComponent<TMPro.TextMeshProUGUI>();
-        tmp.text = text;
-        tmp.fontSize = 12f;
-        tmp.alignment = TMPro.TextAlignmentOptions.Center;
-        tmp.color = new Color(0.88f, 0.91f, 0.96f);
-        tmp.raycastTarget = false;
+        Button btn = UIFactory.CreateButton(_contextMenu.transform, "CtxBtn", text, bgColor, onClick, 12.5f);
+        btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
+        TextMeshProUGUI label = UIFactory.GetLabel(btn);
+        if (label != null) label.alignment = TextAlignmentOptions.MidlineLeft;
     }
 
     public void HideContextMenu()

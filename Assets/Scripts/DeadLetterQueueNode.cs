@@ -1,47 +1,63 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Dead-Letter Queue (DLQ) node.
-/// Captures and buffers failed or unprocessable requests instead of immediately dropping them.
-/// Automatically or manually drains buffered failures, restoring customer reputation
-/// for a small operational reprocessing fee.
+/// Dead-Letter Queue. Never receives normal traffic: upstream nodes divert requests
+/// here only when they would otherwise be dropped (full queues, no route, open circuit breaker).
+/// Parked requests do not count as drops. If the DLQ is wired to a worker it re-drives
+/// them (retry); otherwise it parks them and slowly restores reputation.
 /// </summary>
 public class DeadLetterQueueNode : BaseNode
 {
     protected override string DefaultNodeName => "Dead-Letter Queue";
-    protected override Color DefaultNodeColor => new Color(0.70f, 0.15f, 0.15f); // Crimson / Dark Red
+    protected override Color DefaultNodeColor => new Color(0.75f, 0.18f, 0.22f); // Crimson
 
     protected override float DefaultPurchaseCost => 180f;
     protected override float DefaultBaseUpkeep => 12f;
 
+    public override NodeCategory Category => NodeCategory.Messaging;
+    public override string Description => "Catches requests that would be dropped. Wire it to a worker to retry them; otherwise parks them.";
+
     [Header("DLQ Settings")]
     public float ReprocessingFeePerRequest = 0.25f;
-    public float ReputationRestorePerRequest = 0.20f;
+    public float ReputationRestorePerRequest = 0.10f;
+    public int MaxRetries = 2;
 
     protected override void Awake()
     {
         base.Awake();
-        MaxQueueCapacity = 60;
-        ProcessingRatePerSecond = 2f;
+        if (MaxQueueCapacity == 10) MaxQueueCapacity = 60;
+        if (ProcessingRatePerSecond == 2f) ProcessingRatePerSecond = 3f;
+    }
+
+    // Parked messages never time out.
+    protected override bool IsRequestExpired(NetworkRequest req) => false;
+
+    public override bool ReceiveRequest(NetworkRequest req)
+    {
+        if (req.Type == RequestType.Malicious) return false;
+        return base.ReceiveRequest(req);
     }
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        // When DLQ processes a queued failed request, it repairs the failure
-        if (req.Type != RequestType.Malicious)
-        {
-            NetworkTelemetry.Instance?.DeductCost(ReprocessingFeePerRequest);
-            NetworkTelemetry.Instance?.ApplyReputationDelta(ReputationRestorePerRequest);
+        NetworkTelemetry.Instance?.DeductCost(ReprocessingFeePerRequest);
 
-            Debug.Log($"[DLQ RESCUE] Rescued failed request {req.Id} (+{ReputationRestorePerRequest:F2}% Rep, -${ReprocessingFeePerRequest:F2}).");
-            VFXManager.Instance?.SpawnFloatingText(transform.position, "+REP (DLQ)", new Color(0.10f, 0.73f, 0.61f));
-            VFXManager.Instance?.SpawnSuccessEffect(transform.position);
-        }
-        else
+        if (ValidOutputCount > 0 && req.RetryCount < MaxRetries)
         {
-            Debug.LogWarning($"[DLQ DISPOSE] Disposed malicious payload {req.Id} quarantined in DLQ.");
-            VFXManager.Instance?.SpawnBlockEffect(transform.position);
+            // Re-drive: the retry gets a fresh deadline.
+            req.RetryCount++;
+            req.SpawnTime = Time.time;
+            req.DeadLine = RequestTypeInfo.GetDeadline(req.Type);
+            if (TryDeliver(req, out _, out _))
+            {
+                VFXManager.Instance?.SpawnFloatingText(transform.position, "RETRY", new Color(0.96f, 0.60f, 0.15f), true);
+                return;
+            }
         }
+
+        // Park it: the customer gets an apology instead of an error.
+        NetworkTelemetry.Instance?.ApplyReputationDelta(ReputationRestorePerRequest);
+        NetworkTelemetry.Instance?.RegisterParked();
+        VFXManager.Instance?.SpawnFloatingText(transform.position, "PARKED", new Color(0.10f, 0.73f, 0.61f), true);
     }
 }
