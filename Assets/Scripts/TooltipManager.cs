@@ -137,10 +137,13 @@ public class TooltipManager : MonoBehaviour
         {
             Color load = UIFactory.LoadColor(n.QueueFill);
             sb.Append($"\n<color={UIFactory.HexMuted}>Queue</color> <color={UIFactory.Hex(load)}><b>{n.CurrentQueueCount}/{n.MaxQueueCapacity}</b></color>");
-            sb.Append($"   <color={UIFactory.HexMuted}>Rate</color> <b>{n.ProcessingRatePerSecond:F1}/s</b>");
+            sb.Append($"   <color={UIFactory.HexMuted}>Rate</color> <b>{n.EffectiveProcessingRate:F1}/s</b>");
             if (n.PurchaseCost > 0)
                 sb.Append($"   <color={UIFactory.HexMuted}>Upkeep</color> <b>${n.GetCurrentUpkeepPerMinute():F0}/m</b>");
         }
+
+        string health = n.GetHealthText();
+        if (!string.IsNullOrEmpty(health)) sb.Append($"\n{health}");
 
         string mix = n.GetTrafficMixText(false);
         if (!string.IsNullOrEmpty(mix)) sb.Append($"\n{mix}");

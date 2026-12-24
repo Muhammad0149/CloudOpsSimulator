@@ -1,0 +1,77 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level6_UnderSiege
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 6
+  LevelTitle: Under Siege
+  Description: "A botnet is flooding your front door, and every wave is bigger. Limit the flood, filter it more than once, and keep serving real users while parts fail behind the lines."
+  ArchitecturalTip: "Security layers multiply. A Firewall lets 15 in 100 attacks through, an Identity Provider 10 in 100, and both in a row fewer than 2."
+  StartingBudget: 2200
+  UpkeepMultiplier: 1
+  PreparationSeconds: 90
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 6
+  - 7
+  - 8
+  - 11
+  - 12
+  - 14
+  RequestsPerSecond: 3
+  MaliciousChance: 0.3
+  StaticChance: 0
+  ReadChance: 0.45
+  WriteChance: 0.25
+  UploadChance: 0
+  SearchChance: 0
+  InferenceChance: 0
+  TargetSuccessfulRequests: 260
+  TargetBlockedAttacks: 250
+  TargetGoodputPercentage: 80
+  TargetBudget: 0
+  MaxAllowedBreaches: 14
+  TimeLimitSeconds: 240
+  EnableIncidents: 1
+  Incidents:
+  - Type: 3
+    AtSeconds: 20
+    Target: -1
+    CableTo: -1
+    Strength: 8
+  - Type: 4
+    AtSeconds: 50
+    Target: 6
+    CableTo: -1
+    Strength: 0
+  - Type: 3
+    AtSeconds: 80
+    Target: -1
+    CableTo: -1
+    Strength: 10
+  - Type: 0
+    AtSeconds: 110
+    Target: 1
+    CableTo: 2
+    Strength: 0
+  - Type: 3
+    AtSeconds: 135
+    Target: -1
+    CableTo: -1
+    Strength: 12
+  ThreeStarGoodput: 83
+  ThreeStarMaxBreaches: 3
+  TwoStarGoodput: 80
+  TwoStarMaxBreaches: 8

@@ -251,6 +251,8 @@ public class NodePlacementManager : MonoBehaviour
             SellSelectedNode();
         }
 
+        if (kb.rKey.wasPressedThisFrame) RepairSelectedNode();
+
         if (kb.escapeKey.wasPressedThisFrame)
         {
             bool hadSomething = _armedIndex >= 0 || _selectedSourceNode != null || _contextMenu != null;
@@ -377,6 +379,7 @@ public class NodePlacementManager : MonoBehaviour
         ClearSelection();
         _selectedSourceNode = node;
         node.SetSelected(true);
+        IncidentManager.Instance?.MarkNoticed(node);
         HUDManager.Instance?.ShowNodeInspector(node);
     }
 
@@ -414,10 +417,7 @@ public class NodePlacementManager : MonoBehaviour
             return;
         }
 
-        GameObject spawnedObj = _armedPrefab != null
-            ? Instantiate(_armedPrefab, targetPos, Quaternion.identity)
-            : CreateProceduralNodeInstance(_armedIndex, targetPos);
-        spawnedObj.name = GetNodeNameByIndex(_armedIndex);
+        GameObject spawnedObj = SpawnNode(_armedIndex, targetPos);
 
         BaseNode spawnedNode = spawnedObj.GetComponent<BaseNode>();
         if (spawnedNode != null)
@@ -438,6 +438,18 @@ public class NodePlacementManager : MonoBehaviour
 
         bool keepArmed = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
         if (!keepArmed) CancelPlacement();
+    }
+
+    /// <summary>Creates a node of the given service without charging for it. Returns null for an unknown index.</summary>
+    public GameObject SpawnNode(int index, Vector3 position)
+    {
+        if (index < 0 || index >= NodeTypeCount) return null;
+        GameObject prefab = GetPrefabByIndex(index);
+        GameObject obj = prefab != null
+            ? Instantiate(prefab, position, Quaternion.identity)
+            : CreateProceduralNodeInstance(index, position);
+        obj.name = GetNodeNameByIndex(index);
+        return obj;
     }
 
     private static Vector3 SnapToGrid(Vector3 point) =>
@@ -472,6 +484,30 @@ public class NodePlacementManager : MonoBehaviour
         HideContextMenu();
         ClearSelection();
         if (_isDragging) EndDrag();
+    }
+
+    /// <summary>Selects a node from code (e.g. clicking an incident).</summary>
+    public void SelectNode(BaseNode node)
+    {
+        if (node == null) return;
+        CancelPlacement();
+        HideContextMenu();
+        Select(node);
+    }
+
+    /// <summary>Repairs the selected node, or splices a cut cable attached to it.</summary>
+    public void RepairSelectedNode()
+    {
+        IncidentManager im = IncidentManager.Instance;
+        if (im == null || !im.IncidentsEnabled) return;
+        if (_selectedSourceNode == null)
+        {
+            HUDManager.Instance?.ShowAlert("Select a damaged node first, then press R", AlertType.Info);
+            return;
+        }
+        if (im.TryFixNode(_selectedSourceNode)) return;
+        if (!_selectedSourceNode.NeedsRepair && !_selectedSourceNode.IsRepairing && im.FindOpenCableIncident(_selectedSourceNode) == null)
+            HUDManager.Instance?.ShowAlert($"{_selectedSourceNode.NodeName} doesn't need a repair", AlertType.Info);
     }
 
     public void UpgradeSelectedNode()
@@ -525,6 +561,24 @@ public class NodePlacementManager : MonoBehaviour
         }
         return false;
     }
+
+    private static readonly System.Type[] ServiceTypes =
+    {
+        typeof(TrafficGeneratorNode), typeof(LoadBalancerNode), typeof(ComputeNode), typeof(FirewallNode),
+        typeof(CDNNode), typeof(StorageNode), typeof(DatabaseNode), typeof(CacheNode), typeof(MessageQueueNode),
+        typeof(GPUClusterNode), typeof(SearchEngineNode), typeof(AuthNode), typeof(ApiGatewayNode),
+        typeof(ServerlessNode), typeof(DeadLetterQueueNode), typeof(PubSubNode), typeof(ReadReplicaNode)
+    };
+
+    /// <summary>Whether a node is the service with this dock index (any service when the index is out of range).</summary>
+    public static bool IsService(BaseNode node, int index)
+    {
+        if (node == null) return false;
+        return index < 0 || index >= ServiceTypes.Length || node.GetType() == ServiceTypes[index];
+    }
+
+    /// <summary>Dock index of a node's service, or -1.</summary>
+    public static int GetServiceIndex(BaseNode node) => node != null ? System.Array.IndexOf(ServiceTypes, node.GetType()) : -1;
 
     public void CreateCableVisual(BaseNode fromNode, BaseNode toNode)
     {
@@ -812,6 +866,25 @@ public class NodePlacementManager : MonoBehaviour
             $"<color={UIFactory.Hex(node.NodeColor)}><b>{node.NodeName}</b></color>  <color={UIFactory.HexGold}><size=80%>T{node.Tier}</size></color>", 13f);
         title.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
         title.margin = new Vector4(6f, 0f, 0f, 0f);
+
+        if (node.NeedsRepair)
+        {
+            AddContextButton($"Repair  (${node.RepairCost:N0})", new Color(0.05f, 0.38f, 0.25f), () =>
+            {
+                node.TryRepair();
+                HideContextMenu();
+            });
+        }
+
+        Incident cableIncident = IncidentManager.Instance != null ? IncidentManager.Instance.FindOpenCableIncident(node) : null;
+        if (cableIncident != null)
+        {
+            AddContextButton($"Splice cable  (${IncidentManager.Instance.SpliceCost:N0})", new Color(0.05f, 0.38f, 0.25f), () =>
+            {
+                IncidentManager.Instance?.TryFix(cableIncident);
+                HideContextMenu();
+            });
+        }
 
         if (node.CanUpgrade)
         {

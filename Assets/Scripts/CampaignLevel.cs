@@ -1,4 +1,20 @@
+using System;
 using UnityEngine;
+
+/// <summary>One incident that always happens at the same moment of a campaign level.</summary>
+[Serializable]
+public class ScheduledIncident
+{
+    public IncidentType Type;
+    [Tooltip("Seconds after traffic starts when the warning appears (hardware failures have no warning).")]
+    public float AtSeconds = 20f;
+    [Tooltip("Dock index of the service to hit; for a cable cut, the sending end. -1 = any busy one.")]
+    public int Target = -1;
+    [Tooltip("Cable cut only: dock index of the receiving end. -1 = any busy cable.")]
+    public int CableTo = -1;
+    [Tooltip("Traffic spike / DDoS only: traffic multiplier. 0 = the IncidentManager's default.")]
+    public float Strength = 0f;
+}
 
 /// <summary>
 /// ScriptableObject defining a structured campaign level.
@@ -19,6 +35,9 @@ public class CampaignLevel : ScriptableObject
     [Header("Starting Economy")]
     public float StartingBudget = 1000f;
     public float UpkeepMultiplier = 1.0f;
+
+    [Tooltip("Seconds to build before traffic starts. 0 = the WaveManager's default.")]
+    public float PreparationSeconds = 0f;
 
     [Header("Allowed Services (Dock Indices 0-16)")]
     // If empty, all services are allowed. Otherwise, only these indices are unlocked.
@@ -43,4 +62,47 @@ public class CampaignLevel : ScriptableObject
     [Header("Fail Conditions")]
     public int MaxAllowedBreaches = 2;
     public float TimeLimitSeconds = 0f; // 0 = no time limit
+
+    [Header("Incidents")]
+    [Tooltip("Random incidents (cable cuts, memory leaks, spikes, DDoS) and node wear. Off for the introductory levels.")]
+    public bool EnableIncidents = false;
+    [Tooltip("Incidents at fixed times. When set, there are no random ones, and all of them must be over before the level can be won.")]
+    public ScheduledIncident[] Incidents = new ScheduledIncident[0];
+
+    [Header("Star Rating")]
+    public float ThreeStarGoodput = 95f;
+    public int ThreeStarMaxBreaches = 0;
+    public float TwoStarGoodput = 85f;
+    public int TwoStarMaxBreaches = 1;
+
+    /// <summary>Incidents that must be dealt with before the level can be won.</summary>
+    public int RequiredIncidents => EnableIncidents && Incidents != null ? Incidents.Length : 0;
+
+    /// <summary>False for levels without any malicious traffic, where breaches can't happen.</summary>
+    public bool HasAttacks
+    {
+        get
+        {
+            if (MaliciousChance > 0f) return true;
+            if (RequiredIncidents > 0)
+                foreach (var i in Incidents) if (i.Type == IncidentType.DdosBurst) return true;
+            return EnableIncidents && RequiredIncidents == 0; // random incidents include DDoS bursts
+        }
+    }
+
+    public int CalculateStars(float goodput, int breaches)
+    {
+        if (goodput >= ThreeStarGoodput && breaches <= ThreeStarMaxBreaches) return 3;
+        if (goodput >= TwoStarGoodput && breaches <= TwoStarMaxBreaches) return 2;
+        return 1;
+    }
+
+    /// <summary>Player-facing requirement for a rating, e.g. "goodput ≥ 95% with no breaches".</summary>
+    public string DescribeStars(int stars)
+    {
+        float goodput = stars >= 3 ? ThreeStarGoodput : TwoStarGoodput;
+        int breaches = stars >= 3 ? ThreeStarMaxBreaches : TwoStarMaxBreaches;
+        string limit = breaches == 0 ? "no breaches" : $"at most {breaches} breach{(breaches == 1 ? "" : "es")}";
+        return HasAttacks ? $"goodput ≥ {goodput:F0}% with {limit}" : $"goodput ≥ {goodput:F0}%";
+    }
 }

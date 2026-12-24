@@ -42,7 +42,9 @@ public class ComputeNode : BaseNode
         if (TryDeadLetter(req)) return;
 
         DropRequest(req, ValidOutputCount > 0
-            ? $"{NodeName}: downstream for {req.Type} is full or missing"
+            ? (LastDeliveryHitOutage
+                ? $"{NodeName}: the route for {req.Type} is down and there is no working alternative"
+                : $"{NodeName}: downstream for {req.Type} is full or missing")
             : $"{NodeName} needs a downstream Database or Storage to complete {req.Type}");
     }
 }

@@ -42,6 +42,17 @@ public class AutoScaler : MonoBehaviour
     public float CurrentAverageSaturation { get; private set; } = 0f;
 
     private readonly List<BaseNode> _spawnedReplicas = new List<BaseNode>();
+    public IReadOnlyList<BaseNode> Replicas => _spawnedReplicas;
+
+    /// <summary>Makes a node rebuilt from a save file a replica of this one again.</summary>
+    public void AdoptReplica(BaseNode replica)
+    {
+        _spawnedReplicas.Add(replica);
+        if (!replica.TryGetComponent<AutoScaler>(out var scaler)) return;
+        scaler.IsReplica = true;
+        scaler.AutoScalingEnabled = false;
+    }
+
     private float _highLoadTimer = 0f;
     private float _lowLoadTimer = 0f;
     private BaseNode _primaryNode;
@@ -73,12 +84,16 @@ public class AutoScaler : MonoBehaviour
 
     private void EvaluateClusterSaturation()
     {
+        // An offline primary has an empty queue: don't mistake that for low load and
+        // remove the replicas that are carrying the traffic.
+        if (_primaryNode.IsFailed) return;
+
         int totalQueue = _primaryNode.CurrentQueueCount;
         int totalCapacity = _primaryNode.MaxQueueCapacity;
 
         foreach (var replica in _spawnedReplicas)
         {
-            if (replica != null)
+            if (replica != null && replica.IsOnline)
             {
                 totalQueue += replica.CurrentQueueCount;
                 totalCapacity += replica.MaxQueueCapacity;

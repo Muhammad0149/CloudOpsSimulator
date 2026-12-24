@@ -222,6 +222,7 @@ public partial class HUDManager : MonoBehaviour
         CreateTopBar();
         CreatePhaseCard(root);
         CreateObjectiveCard(root);
+        CreateIncidentCard(root);
         CreateTrafficCard(root);
         CreateAlertStack(root);
         CreateNodeInspector(root);
@@ -246,6 +247,7 @@ public partial class HUDManager : MonoBehaviour
         UpdateTopBar();
         UpdatePhaseCard();
         UpdateObjectiveCard();
+        UpdateIncidentCard();
         UpdateTrafficCard();
 
         if (_inspectedNode != null && _inspectorPanel != null && _inspectorPanel.activeSelf)
@@ -540,7 +542,7 @@ public partial class HUDManager : MonoBehaviour
             CampaignLevel lvl = cm.CurrentLevel;
             int min = Mathf.FloorToInt(cm.LevelElapsedTime / 60f), sec = Mathf.FloorToInt(cm.LevelElapsedTime % 60f);
             _phaseTitle.text = $"<color={UIFactory.HexGood}><b>LIVE TRAFFIC</b></color>  <color={UIFactory.HexDim}><size=80%>{min:00}:{sec:00}</size></color>";
-            _phaseSub.text = $"{lvl.RequestsPerSecond:0.#} req/s per generator · fixed profile";
+            _phaseSub.text = $"{lvl.RequestsPerSecond:0.#} req/s per generator · {(lvl.RequiredIncidents > 0 ? "expect incidents" : "fixed profile")}";
             float progress = lvl.TargetSuccessfulRequests > 0 ? (float)cm.SuccessfulRequests / lvl.TargetSuccessfulRequests : 0f;
             SetPhaseBar(progress, UIFactory.Emerald);
             return;
@@ -607,10 +609,12 @@ public partial class HUDManager : MonoBehaviour
         if (lvl.TargetBlockedAttacks > 0)
             sb.Append(ObjectiveLine(cm.BlockedAttacks >= lvl.TargetBlockedAttacks, "Block attacks", $"{cm.BlockedAttacks} / {lvl.TargetBlockedAttacks}"));
         sb.Append(ObjectiveLine(goodput >= lvl.TargetGoodputPercentage, "Goodput", $"{goodput:F1}% ≥ {lvl.TargetGoodputPercentage:F0}%"));
+        if (lvl.RequiredIncidents > 0)
+            sb.Append(ObjectiveLine(cm.IncidentsHandled >= lvl.RequiredIncidents, "Incidents survived", $"{cm.IncidentsHandled} / {lvl.RequiredIncidents}"));
         if (lvl.TargetBudget > 0f && t != null)
             sb.Append(ObjectiveLine(t.Budget >= lvl.TargetBudget, "Budget", $"${t.Budget:N0} / ${lvl.TargetBudget:N0}"));
         bool breachOk = cm.Breaches <= lvl.MaxAllowedBreaches;
-        sb.Append(ObjectiveLine(breachOk, "Breaches", $"{cm.Breaches} / {lvl.MaxAllowedBreaches} max", !breachOk));
+        if (lvl.HasAttacks) sb.Append(ObjectiveLine(breachOk, "Breaches", $"{cm.Breaches} / {lvl.MaxAllowedBreaches} max", !breachOk));
         if (lvl.TimeLimitSeconds > 0f)
         {
             float remaining = Mathf.Max(0f, lvl.TimeLimitSeconds - cm.LevelElapsedTime);
@@ -863,6 +867,8 @@ public partial class HUDManager : MonoBehaviour
         _inspStats = UIFactory.CreateText(panel.transform, "Stats", "", 13.5f, TextAlignmentOptions.TopLeft);
         _inspStats.lineSpacing = 6f;
 
+        CreateInspectorRepairButton(panel.transform);
+
         // Buttons
         RectTransform btnRow = UIFactory.CreateRect("Buttons", panel.transform);
         btnRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
@@ -927,7 +933,7 @@ public partial class HUDManager : MonoBehaviour
         }
         else
         {
-            sb.Append($"<color={m}>Throughput</color> <b>{n.ProcessingRatePerSecond:F1}/s</b>");
+            sb.Append($"<color={m}>Throughput</color> <b>{n.EffectiveProcessingRate:F1}/s</b>");
             if (n.PurchaseCost > 0) sb.Append($"   <color={m}>Upkeep</color> <b>${n.GetCurrentUpkeepPerMinute():F0}/min</b>");
             sb.Append($"\n<color={m}>Served</color> <color={UIFactory.HexGood}><b>{n.TotalCompleted:N0}</b></color>");
             sb.Append($"   <color={m}>Routed</color> <b>{n.TotalForwarded:N0}</b>");
@@ -937,6 +943,9 @@ public partial class HUDManager : MonoBehaviour
             if (n.TotalBreaches > 0)
                 sb.Append($"   <color={m}>Breaches</color> <color={UIFactory.HexBad}><b>{n.TotalBreaches}</b></color>");
         }
+
+        string health = n.GetHealthText();
+        if (!string.IsNullOrEmpty(health)) sb.Append($"\n{health}");
 
         // What is flowing through it right now
         string mix = n.GetTrafficMixText(false);
@@ -963,6 +972,8 @@ public partial class HUDManager : MonoBehaviour
                 if (shown > 0) sb.Append(", ");
                 if (shown >= 4) { sb.Append($"+{n.ValidOutputCount - shown} more"); break; }
                 sb.Append($"<color={UIFactory.Hex(o.NodeColor)}>{o.NodeName}</color>");
+                if (CableLink.IsLinkDown(n, o)) sb.Append($" <color={UIFactory.HexBad}>(cut)</color>");
+                else if (o.IsFailed) sb.Append($" <color={UIFactory.HexBad}>(offline)</color>");
                 shown++;
             }
         }
@@ -981,6 +992,8 @@ public partial class HUDManager : MonoBehaviour
         }
         _inspStats.text = sb.ToString();
 
+        UpdateInspectorRepairButton(n);
+
         // Buttons
         bool owned = n.PurchaseCost > 0;
         _inspUpgradeBtn.gameObject.SetActive(owned);
@@ -989,7 +1002,7 @@ public partial class HUDManager : MonoBehaviour
             TextMeshProUGUI ul = UIFactory.GetLabel(_inspUpgradeBtn);
             if (n.CanUpgrade)
             {
-                bool afford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= n.UpgradeCost;
+                bool afford = !n.IsFailed && (NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= n.UpgradeCost);
                 _inspUpgradeBtn.interactable = afford;
                 ul.text = $"<b>UPGRADE</b> <size=85%>${n.UpgradeCost:N0}</size>";
             }
@@ -1316,6 +1329,16 @@ public partial class HUDManager : MonoBehaviour
         {
             _coachText.text = $"<color={a}><b>{npm.SelectedNode.NodeName} selected</b></color>  <color={UIFactory.HexMuted}>Click another node to wire it · Del to sell · Esc to deselect</color>";
             return;
+        }
+
+        if (IncidentManager.Instance != null)
+        {
+            foreach (var inc in IncidentManager.Instance.Open)
+            {
+                if (inc.IsTrafficEvent || inc.IsBeingFixed) continue;
+                _coachText.text = $"<color={(inc.IsActive ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{IncidentManager.GetTitle(inc.Type)}</b></color>  <color={UIFactory.HexText}>Click it in the list (left) to jump there, then press <b>R</b> to fix it.</color>";
+                return;
+            }
         }
 
         bool hasGen = false, genWired = false, hasOther = false;

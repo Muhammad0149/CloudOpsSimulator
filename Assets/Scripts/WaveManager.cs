@@ -33,10 +33,10 @@ public class WaveManager : MonoBehaviour
     public bool EscalationEnabled =>
         CampaignManager.Instance == null || CampaignManager.Instance.CurrentMode != GameMode.Campaign;
 
-    /// <summary>Remaining grace period time in seconds.</summary>
     /// <summary>While true (guided tutorial), the preparation countdown is frozen.</summary>
     public bool HoldPreparation { get; set; }
 
+    /// <summary>Remaining grace period time in seconds.</summary>
     public float GraceTimeRemaining => Mathf.Max(0f, GracePeriodSeconds - _graceTimer);
 
     /// <summary>0-1 progress through the current wave.</summary>
@@ -54,6 +54,19 @@ public class WaveManager : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+    }
+
+    private void Start()
+    {
+        // No scene setup needed: add an IncidentManager yourself only to tune its values.
+        if (IncidentManager.Instance == null) gameObject.AddComponent<IncidentManager>();
+
+        if (SaveManager.Instance == null) gameObject.AddComponent<SaveManager>();
+
+        // Bigger campaign levels give more time to build.
+        CampaignManager cm = CampaignManager.Instance;
+        if (cm != null && cm.IsCampaign && cm.CurrentLevel.PreparationSeconds > 0f)
+            GracePeriodSeconds = cm.CurrentLevel.PreparationSeconds;
     }
 
     private void Update()
@@ -109,6 +122,20 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    public WaveState CaptureState() => new WaveState
+    {
+        Wave = CurrentWave, WaveTimer = WaveTimer, TrafficStarted = _graceComplete, PreparationTime = _graceTimer
+    };
+
+    public void RestoreState(WaveState s)
+    {
+        CurrentWave = s.Wave;
+        WaveTimer = s.WaveTimer;
+        _graceComplete = s.TrafficStarted;
+        _graceTimer = s.PreparationTime;
+        ApplyWaveScaling();
+    }
+
     private void StartNextWave()
     {
         CurrentWave++;
@@ -140,9 +167,13 @@ public class WaveManager : MonoBehaviour
         if (gen == null) return;
 
         // Campaign levels define a fixed traffic profile.
-        if (CampaignManager.Instance != null && CampaignManager.Instance.ApplyLevelProfile(gen)) return;
+        if (CampaignManager.Instance == null || !CampaignManager.Instance.ApplyLevelProfile(gen))
+        {
+            gen.RequestsPerSecond = BaseRequestsPerSecond * DifficultyMultiplier;
+            gen.MaliciousChance = CurrentMaliciousWeight;
+        }
 
-        gen.RequestsPerSecond = BaseRequestsPerSecond * DifficultyMultiplier;
-        gen.MaliciousChance = CurrentMaliciousWeight;
+        // Traffic spikes and DDoS bursts come on top.
+        IncidentManager.Instance?.ApplyTrafficEvents(gen);
     }
 }

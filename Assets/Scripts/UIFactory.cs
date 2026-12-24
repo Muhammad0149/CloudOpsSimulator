@@ -203,6 +203,17 @@ public static class UIFactory
         }
     }
 
+    /// <summary>
+    /// Gives a CreatePrimitive object the material of a node's own mesh. Unity's default
+    /// primitive material is not URP-compatible in built players and renders magenta there.
+    /// </summary>
+    public static void UseNodeMaterial(Renderer target, Component node)
+    {
+        if (target == null) return;
+        Renderer source = node != null ? node.GetComponent<Renderer>() : null;
+        target.sharedMaterial = source != null && source.sharedMaterial != null ? source.sharedMaterial : UnlitMaterial;
+    }
+
     private static Texture2D NewTexture(int w, int h, string name)
     {
         var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)

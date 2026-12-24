@@ -19,6 +19,8 @@ public class TrafficGeneratorNode : BaseNode
     // Nothing may be routed into a traffic source.
     public override bool Accepts(RequestType type) => false;
 
+    public override bool CanFail => false; // the internet doesn't go down
+
     public float RequestsPerSecond = 1f;
 
     [Header("Traffic Mix (relative weights)")]
@@ -29,6 +31,9 @@ public class TrafficGeneratorNode : BaseNode
     [Range(0f, 1f)] public float SearchChance    = 0.08f;
     [Range(0f, 1f)] public float MaliciousChance = 0.18f;
     [Range(0f, 1f)] public float InferenceChance = 0.06f;
+
+    public float TotalWeight =>
+        StaticChance + ReadChance + WriteChance + UploadChance + SearchChance + MaliciousChance + InferenceChance;
 
     private float _spawnTimer;
 
@@ -79,7 +84,7 @@ public class TrafficGeneratorNode : BaseNode
 
     private RequestType RollRequestType()
     {
-        float total = StaticChance + ReadChance + WriteChance + UploadChance + SearchChance + MaliciousChance + InferenceChance;
+        float total = TotalWeight;
         if (total <= 0f) return RequestType.Static;
 
         float roll = Random.value * total;

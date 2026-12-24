@@ -37,7 +37,7 @@ public partial class HUDManager
 
     /// <summary>True while any modal screen is visible.</summary>
     public bool IsModalOpen =>
-        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsEndScreenShown;
+        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsActive(_reportModal) || IsActive(_savesModal) || IsEndScreenShown;
 
     public bool IsEndScreenShown => IsActive(_gameOverModal) || IsActive(_victoryModal);
 
@@ -58,6 +58,8 @@ public partial class HUDManager
         CreateBriefingModal(root);
         CreateGameOverModal(root);
         CreateVictoryModal(root);
+        CreateReportModal(root);
+        CreateSavesModal(root);
     }
 
     /// <summary>Full-screen dimmed backdrop with a centered, auto-height card.</summary>
@@ -162,8 +164,26 @@ public partial class HUDManager
     private void HandleHotkeys()
     {
         Keyboard kb = Keyboard.current;
-        if (kb == null || IsEndScreenShown) return;
-        if (_modalChangedFrame == Time.frameCount) return;
+        if (kb == null || _modalChangedFrame == Time.frameCount) return;
+
+        // The report can sit on top of an end screen, so it is handled first.
+        if (IsActive(_reportModal))
+        {
+            if (kb.escapeKey.wasPressedThisFrame || kb.lKey.wasPressedThisFrame) CloseReport();
+            return;
+        }
+        if (IsActive(_savesModal))
+        {
+            if (kb.escapeKey.wasPressedThisFrame) CloseSaves();
+            return;
+        }
+        if (IsEndScreenShown) return;
+
+        if (kb.lKey.wasPressedThisFrame)
+        {
+            ToggleReport();
+            return;
+        }
 
         if (kb.hKey.wasPressedThisFrame || kb.f1Key.wasPressedThisFrame)
         {
@@ -218,6 +238,7 @@ public partial class HUDManager
 
     private void ShowIntroIfNeeded()
     {
+        if (SaveManager.IsLoading) return;
         if (CampaignManager.Instance != null && CampaignManager.Instance.IsCampaign)
         {
             OpenModal(_briefingModal);
@@ -242,6 +263,7 @@ public partial class HUDManager
         if (_dockRoot != null) _dockRoot.SetActive(visible);
         if (_phaseCard != null) _phaseCard.SetActive(visible);
         if (_trafficCard != null) _trafficCard.SetActive(visible);
+        if (_incidentCard != null && !visible) _incidentCard.SetActive(false); // UpdateIncidentCard shows it
         if (_alertStack != null) _alertStack.gameObject.SetActive(visible);
         if (!visible)
         {
@@ -252,6 +274,7 @@ public partial class HUDManager
 
     private static void RestartScene()
     {
+        SaveManager.Instance?.Autosave();
         Time.timeScale = 1f;
         if (CampaignManager.Instance != null) CampaignManager.Instance.RestartCurrentLevel();
         else SceneManager.LoadScene(SceneManager.GetActiveScene().name);
@@ -259,6 +282,7 @@ public partial class HUDManager
 
     private static void GoToMainMenu()
     {
+        SaveManager.Instance?.Autosave();
         Time.timeScale = 1f;
         if (CampaignManager.Instance != null) CampaignManager.Instance.ReturnToMainMenu();
         else SceneManager.LoadScene(CampaignManager.MenuSceneName);
@@ -278,6 +302,11 @@ public partial class HUDManager
 
         AddMenuButton(card, "RESUME", new Color(0.05f, 0.42f, 0.28f, 1f), () => CloseModal(_pauseModal));
         AddMenuButton(card, "HOW TO PLAY", new Color(0.08f, 0.22f, 0.40f, 1f), () => ToggleHelp());
+        CampaignManager cmp = CampaignManager.Instance;
+        if (cmp == null || !cmp.IsCampaign || cmp.CurrentLevel.EnableIncidents)
+            AddMenuButton(card, "INCIDENT REPORT", new Color(0.08f, 0.22f, 0.40f, 1f), ToggleReport);
+        if (SaveSystem.Supports(CurrentMode))
+            AddMenuButton(card, "SAVE / LOAD", new Color(0.08f, 0.22f, 0.40f, 1f), OpenSaves);
         AddMenuButton(card, "RESTART", new Color(0.16f, 0.20f, 0.30f, 1f), RestartScene);
         AddMenuButton(card, "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), GoToMainMenu);
 
@@ -320,6 +349,8 @@ public partial class HUDManager
             $"<color={m}>Shift + Click</color>   Place several of the same\n" +
             $"<color={m}>Click node → node</color>   Wire output (or drag)\n" +
             $"<color={m}>Right-click node</color>   Upgrade / unwire / sell\n" +
+            $"<color={m}>R</color>   Repair selected node or its cut cable\n" +
+            $"<color={m}>L</color>   Incident report\n" +
             $"<color={m}>Del</color>   Sell selected node\n" +
             $"<color={m}>Ctrl + Z</color>   Undo (full refund within 10s)\n" +
             $"<color={m}>WASD / Wheel / F</color>   Pan / zoom / fit view\n" +
@@ -349,7 +380,9 @@ public partial class HUDManager
             $"Every request has a deadline — if it waits too long in a queue it is <color=#FB923C>dropped</color>. " +
             $"Attacks that reach a server cause a <color={UIFactory.HexBad}>breach</color> (-$25, -5 reputation). " +
             $"Each node costs <color={UIFactory.HexWarn}>upkeep</color> every minute; served requests earn <color={g}>revenue</color>. " +
-            $"You lose if the budget falls below -$1,000 or reputation hits 0%. Cables glow amber → red as the target fills up.",
+            $"You lose if the budget falls below -$1,000 or reputation hits 0%. Cables glow amber → red as the target fills up.\n" +
+            $"In Survival, overloaded nodes <color={UIFactory.HexWarn}>wear out</color> and things break: cables, servers, traffic. " +
+            $"A <color={UIFactory.HexWarn}>!</color> badge is a warning — fix it in time and it never happens. A second route keeps traffic flowing when one fails.",
             14f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary).lineSpacing = 8f;
 
         RectTransform row = ModalButtonRow(card);
@@ -382,8 +415,9 @@ public partial class HUDManager
         sb.Append($"<color={m}>•</color> Serve <b>{lvl.TargetSuccessfulRequests}</b> requests\n");
         if (lvl.TargetBlockedAttacks > 0) sb.Append($"<color={m}>•</color> Block <b>{lvl.TargetBlockedAttacks}</b> attacks\n");
         sb.Append($"<color={m}>•</color> Keep goodput at or above <b>{lvl.TargetGoodputPercentage:F0}%</b>\n");
+        if (lvl.RequiredIncidents > 0) sb.Append($"<color={m}>•</color> Survive <b>{lvl.RequiredIncidents}</b> incidents\n");
         if (lvl.TargetBudget > 0) sb.Append($"<color={m}>•</color> Hold at least <b>${lvl.TargetBudget:N0}</b>\n");
-        sb.Append($"<color={m}>•</color> No more than <b>{lvl.MaxAllowedBreaches}</b> breach{(lvl.MaxAllowedBreaches == 1 ? "" : "es")}\n");
+        if (lvl.HasAttacks) sb.Append($"<color={m}>•</color> No more than <b>{lvl.MaxAllowedBreaches}</b> breach{(lvl.MaxAllowedBreaches == 1 ? "" : "es")}\n");
         if (lvl.TimeLimitSeconds > 0) sb.Append($"<color={m}>•</color> Finish within <b>{lvl.TimeLimitSeconds:F0}s</b>\n");
         sb.Append($"\n<color={UIFactory.HexAccent}><b>RESOURCES</b></color>\n");
         sb.Append($"<color={m}>Budget</color> <b>${lvl.StartingBudget:N0}</b>    <color={m}>Traffic</color> <b>{lvl.RequestsPerSecond:0.#} req/s</b>");
@@ -413,7 +447,7 @@ public partial class HUDManager
         }
 
         Spacer(card, 4f);
-        ModalText(card, "Stars", $"<color={UIFactory.HexDim}>3 stars: goodput ≥ 95% with no breaches  ·  2 stars: ≥ 85% with at most 1</color>", 12.5f);
+        ModalText(card, "Stars", $"<color={UIFactory.HexDim}>3 stars: {lvl.DescribeStars(3)}  ·  2 stars: {lvl.DescribeStars(2)}</color>", 12.5f);
 
         RectTransform row = ModalButtonRow(card, 50f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.16f, 0.20f, 0.30f, 1f), GoToMainMenu, 14f);
@@ -469,6 +503,7 @@ public partial class HUDManager
 
         RectTransform row = ModalButtonRow(card, 50f);
         _gameOverRetryBtn = UIFactory.CreateButton(row, "Retry", "TRY AGAIN", new Color(0.08f, 0.32f, 0.55f, 1f), RestartScene, 16f);
+        _gameOverReportBtn = UIFactory.CreateButton(row, "Report", "INCIDENT REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 16f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), GoToMainMenu, 16f);
     }
 
@@ -504,6 +539,15 @@ public partial class HUDManager
             if (!string.IsNullOrEmpty(t.LastBreachedNode))
                 sb.Append($"\n<color={UIFactory.HexBad}>Last breach at:</color> <color={m}>{t.LastBreachedNode} — put a Firewall or Identity Provider in front of it.</color>");
         }
+        IncidentManager im = IncidentManager.Instance;
+        bool hasIncidents = im != null && im.IncidentsEnabled && im.History.Count > 0;
+        if (hasIncidents)
+        {
+            float fix = IncidentReport.MeanTimeToFix(im.History);
+            sb.Append($"\n<color={m}>Incidents</color>  <b>{im.History.Count}</b>");
+            if (fix >= 0f) sb.Append($"      <color={m}>Average time to fix</color>  <b>{fix:F0}s</b>");
+        }
+        _gameOverReportBtn.gameObject.SetActive(hasIncidents);
         _gameOverStats.text = sb.ToString();
 
         _gameOverModal.SetActive(true);
@@ -517,7 +561,7 @@ public partial class HUDManager
 
     private void CreateVictoryModal(Transform root)
     {
-        RectTransform card = CreateModal(root, "VictoryModal", 620f, out _victoryModal, new Color(0.98f, 0.80f, 0.08f, 0.6f));
+        RectTransform card = CreateModal(root, "VictoryModal", 780f, out _victoryModal, new Color(0.98f, 0.80f, 0.08f, 0.6f));
 
         ModalText(card, "Kicker", $"<color={UIFactory.HexGood}><b>MISSION COMPLETE</b></color>", 14f);
         _victoryTitle = ModalText(card, "Title", "", 30f);
@@ -536,6 +580,9 @@ public partial class HUDManager
         RectTransform row = ModalButtonRow(card, 50f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.16f, 0.20f, 0.30f, 1f), GoToMainMenu, 15f);
         UIFactory.CreateButton(row, "Replay", "REPLAY", new Color(0.08f, 0.24f, 0.42f, 1f), RestartScene, 15f);
+        CampaignManager cmv = CampaignManager.Instance;
+        if (cmv != null && cmv.IsCampaign && cmv.CurrentLevel.EnableIncidents)
+            UIFactory.CreateButton(row, "Report", "REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 15f);
         _victoryNextBtn = UIFactory.CreateButton(row, "Next", "NEXT LEVEL ►", new Color(0.05f, 0.45f, 0.30f, 1f), () =>
         {
             Time.timeScale = 1f;
@@ -554,13 +601,14 @@ public partial class HUDManager
         NodePlacementManager.Instance?.CancelAll();
         Time.timeScale = 0f;
 
+        CampaignManager cm = CampaignManager.Instance;
+        CampaignLevel lvl = cm != null ? cm.CurrentLevel : null;
         _victoryTitle.text = $"<b>{title}</b>";
         _victoryRating.text = stars >= 3 ? $"<color={UIFactory.HexGold}><b>Flawless architecture!</b></color>"
-                            : stars == 2 ? $"<color={UIFactory.HexAccent}><b>Solid performance</b></color>  <color={UIFactory.HexDim}>— ≥95% goodput and 0 breaches for 3 stars</color>"
-                            : $"<color={UIFactory.HexText}><b>Objectives met</b></color>  <color={UIFactory.HexDim}>— ≥85% goodput, ≤1 breach for 2 stars</color>";
+                            : stars == 2 ? $"<color={UIFactory.HexAccent}><b>Solid performance</b></color>  <color={UIFactory.HexDim}>— 3 stars: {(lvl != null ? lvl.DescribeStars(3) : "")}</color>"
+                            : $"<color={UIFactory.HexText}><b>Objectives met</b></color>  <color={UIFactory.HexDim}>— 2 stars: {(lvl != null ? lvl.DescribeStars(2) : "")}</color>";
 
         NetworkTelemetry t = NetworkTelemetry.Instance;
-        CampaignManager cm = CampaignManager.Instance;
         string m = UIFactory.HexMuted;
         int min = Mathf.FloorToInt(time / 60f), sec = Mathf.FloorToInt(time % 60f);
         var sb = new System.Text.StringBuilder();
@@ -608,6 +656,8 @@ public partial class HUDManager
         if (_pauseModal != null) _pauseModal.SetActive(false);
         if (_helpModal != null) _helpModal.SetActive(false);
         if (_briefingModal != null) _briefingModal.SetActive(false);
+        if (_reportModal != null) _reportModal.SetActive(false);
+        if (_savesModal != null) _savesModal.SetActive(false);
         _resumeOnClose = false;
     }
 }

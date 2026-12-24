@@ -1,0 +1,71 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level5_BlackFriday
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 5
+  LevelTitle: Black Friday
+  Description: "The biggest sale of the year brings sudden spikes of up to five times the normal traffic. Answer what you can at the edge, queue the rest, and let your servers catch up."
+  ArchitecturalTip: "Requests in a Message Queue get 15 extra seconds. It only helps if your servers can empty it before the next spike."
+  StartingBudget: 2000
+  UpkeepMultiplier: 1
+  PreparationSeconds: 90
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 13
+  RequestsPerSecond: 3
+  MaliciousChance: 0
+  StaticChance: 0.5
+  ReadChance: 0.3
+  WriteChance: 0.2
+  UploadChance: 0
+  SearchChance: 0
+  InferenceChance: 0
+  TargetSuccessfulRequests: 550
+  TargetBlockedAttacks: 0
+  TargetGoodputPercentage: 88
+  TargetBudget: 0
+  MaxAllowedBreaches: 2
+  TimeLimitSeconds: 240
+  EnableIncidents: 1
+  Incidents:
+  - Type: 2
+    AtSeconds: 20
+    Target: -1
+    CableTo: -1
+    Strength: 2.5
+  - Type: 2
+    AtSeconds: 60
+    Target: -1
+    CableTo: -1
+    Strength: 3.5
+  - Type: 1
+    AtSeconds: 90
+    Target: 2
+    CableTo: -1
+    Strength: 0
+  - Type: 2
+    AtSeconds: 115
+    Target: -1
+    CableTo: -1
+    Strength: 5
+  ThreeStarGoodput: 99
+  ThreeStarMaxBreaches: 0
+  TwoStarGoodput: 92
+  TwoStarMaxBreaches: 1

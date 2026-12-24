@@ -35,7 +35,7 @@ public class PubSubNode : BaseNode
         foreach (var subscriber in OutputNodes)
         {
             if (subscriber == null || subscriber is DeadLetterQueueNode) continue;
-            if (!subscriber.Accepts(req.Type)) continue;
+            if (!subscriber.Accepts(req.Type) || !CanReach(subscriber)) continue;
 
             NetworkRequest payload = originalDelivered ? req.CreateFanOutCopy() : req;
             if (subscriber.ReceiveRequest(payload))

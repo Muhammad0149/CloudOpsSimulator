@@ -148,8 +148,11 @@ public class CampaignManager : MonoBehaviour
         bool blocksMet = CurrentLevel.TargetBlockedAttacks == 0 || BlockedAttacks >= CurrentLevel.TargetBlockedAttacks;
         bool goodputMet = telemetry == null || telemetry.GoodputPercentage >= CurrentLevel.TargetGoodputPercentage;
         bool budgetMet = CurrentLevel.TargetBudget <= 0f || telemetry == null || telemetry.Budget >= CurrentLevel.TargetBudget;
-        return reqsMet && blocksMet && goodputMet && budgetMet;
+        return reqsMet && blocksMet && goodputMet && budgetMet && IncidentsHandled >= CurrentLevel.RequiredIncidents;
     }
+
+    /// <summary>Scheduled incidents of this level that are over (fixed, weathered or recovered).</summary>
+    public int IncidentsHandled => IncidentManager.Instance != null ? IncidentManager.Instance.ScheduledResolved : 0;
 
     public void RegisterSuccess() { SuccessfulRequests++; }
     public void RegisterBlock() { BlockedAttacks++; }
@@ -160,7 +163,7 @@ public class CampaignManager : MonoBehaviour
         IsLevelCompleted = true;
 
         float goodput = NetworkTelemetry.Instance != null ? NetworkTelemetry.Instance.GoodputPercentage : 100f;
-        int stars = CalculateStars(goodput, Breaches);
+        int stars = CurrentLevel.CalculateStars(goodput, Breaches);
 
         int prevStars = GetLevelStars(CurrentLevel.LevelNumber);
         if (stars > prevStars)
@@ -171,13 +174,6 @@ public class CampaignManager : MonoBehaviour
 
         Debug.Log($"[VICTORY] Completed Level {CurrentLevel.LevelNumber} with {stars} stars.");
         HUDManager.Instance?.ShowVictoryModal(CurrentLevel.LevelTitle, stars, SuccessfulRequests, goodput, LevelElapsedTime);
-    }
-
-    public static int CalculateStars(float goodput, int breaches)
-    {
-        if (goodput >= 95f && breaches == 0) return 3;
-        if (goodput >= 85f && breaches <= 1) return 2;
-        return 1;
     }
 
     // ─── Mode & Level Launchers ───────────────────────

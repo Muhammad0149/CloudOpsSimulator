@@ -43,8 +43,21 @@ public class CableLink : MonoBehaviour
         cableObj.transform.SetParent(_root, false);
         CableLink cable = cableObj.AddComponent<CableLink>();
         cable.Initialize(fromNode, toNode);
+        // Unplugging and re-plugging a cut cable doesn't fix it.
+        if (IncidentManager.Instance != null && IncidentManager.Instance.IsLinkCut(fromNode, toNode)) cable.IsDown = true;
         return cable;
     }
+
+    /// <summary>True while the cable is cut: nothing can be sent along it.</summary>
+    public bool IsDown { get; set; }
+
+    public static bool IsLinkDown(BaseNode fromNode, BaseNode toNode)
+    {
+        CableLink c = Find(fromNode, toNode);
+        return c != null && c.IsDown;
+    }
+
+    private float _nextSpark;
 
     public static CableLink Find(BaseNode fromNode, BaseNode toNode)
     {
@@ -129,6 +142,22 @@ public class CableLink : MonoBehaviour
         }
 
         if (_cableLine == null) return;
+
+        if (IsDown)
+        {
+            // Dead cable: thin, dark red and sparking at the break.
+            float flicker = Mathf.PerlinNoise(Time.unscaledTime * 9f, 0.3f);
+            Color dead = Color.Lerp(new Color(0.42f, 0.07f, 0.08f, 1f), new Color(0.95f, 0.20f, 0.15f, 1f), flicker > 0.6f ? 1f : 0.15f);
+            _cableLine.startWidth = _cableLine.endWidth = 0.045f;
+            _cableLine.startColor = _cableLine.endColor = dead;
+            if (Time.time >= _nextSpark)
+            {
+                _nextSpark = Time.time + Random.Range(0.35f, 0.9f);
+                VFXManager.Instance?.SpawnParticleBurst(Evaluate(0.5f), new Color(1f, 0.75f, 0.25f), 8, 2f, 0.06f);
+            }
+            return;
+        }
+        _cableLine.startWidth = _cableLine.endWidth = 0.075f;
 
         // Cable color shifts based on downstream node load
         float fill = ToNode.QueueFill;
@@ -234,6 +263,7 @@ public class CableLink : MonoBehaviour
         Renderer rend = plug.GetComponent<Renderer>();
         if (rend != null)
         {
+            UIFactory.UseNodeMaterial(rend, FromNode);
             rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             Color chassis = new Color(0.12f, 0.16f, 0.22f);
             _plugBlock.Clear();
@@ -253,6 +283,7 @@ public class CableLink : MonoBehaviour
         Renderer ledRend = led.GetComponent<Renderer>();
         if (ledRend != null)
         {
+            UIFactory.UseNodeMaterial(ledRend, FromNode);
             ledRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _plugBlock.Clear();
             _plugBlock.SetColor("_BaseColor", ledColor);

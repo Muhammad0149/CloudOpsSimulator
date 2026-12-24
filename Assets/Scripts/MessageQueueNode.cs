@@ -16,6 +16,10 @@ public class MessageQueueNode : BaseNode
     public override NodeCategory Category => NodeCategory.Messaging;
     public override string Description => "100-slot async buffer: absorbs traffic spikes (+15s deadline) and feeds workers when they have room.";
 
+    // Durable buffer: being full is its job, and messages survive an outage.
+    protected override bool WearsUnderLoad => false;
+    protected override bool KeepsQueueOnFailure => true;
+
     [Header("Queue Settings")]
     public float DispatchRatePerSecond = 8f;
     [Tooltip("Extra seconds of deadline granted to requests that enter the queue (async processing).")]

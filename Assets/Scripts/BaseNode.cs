@@ -6,7 +6,7 @@ using TMPro;
 /// <summary>Architectural tier a node belongs to. Used for UI grouping and descriptions.</summary>
 public enum NodeCategory { Ingress, Security, Routing, Compute, Data, Messaging }
 
-public abstract class BaseNode : MonoBehaviour
+public abstract partial class BaseNode : MonoBehaviour
 {
     // ─── Global Registry ─────────────────────────────
     // Cheaper and safer than FindObjectsByType: ghost previews are never registered.
@@ -47,7 +47,7 @@ public abstract class BaseNode : MonoBehaviour
     public const int MaxTier = 3;
     public bool CanUpgrade => Tier < MaxTier && PurchaseCost > 0f;
     public float UpgradeCost => PurchaseCost * 0.75f * Tier;
-    public float SellRefund => PurchaseCost * 0.6f * Tier;
+    public float SellRefund => PurchaseCost * 0.6f * Tier * (0.5f + 0.5f * HealthShare); // damaged hardware sells for less
 
     public virtual float GetCurrentUpkeepPerMinute() => BaseUpkeepPerMinute * Tier;
 
@@ -91,6 +91,8 @@ public abstract class BaseNode : MonoBehaviour
     private Image _queueFillBar;
     private Image _queueFillBarBg;
     private TMP_Text _labelQueueText;
+    private Image _healthBar;
+    private GameObject _healthBarRoot;
 
     // Glowing base plate (load indicator)
     private GameObject _basePlate;
@@ -292,6 +294,18 @@ public abstract class BaseNode : MonoBehaviour
         _labelQueueText.textWrappingMode = TextWrappingModes.NoWrap;
         _labelQueueText.color = new Color(0.88f, 0.91f, 0.96f, 0.95f);
 
+        // Thin health bar along the bottom edge, only shown while the node is damaged.
+        Image healthBg = UIFactory.CreatePanel(_labelRoot.transform, "HealthBarBg", new Color(0.15f, 0.05f, 0.07f, 0.9f), false, false);
+        healthBg.rectTransform.anchorMin = new Vector2(0.1f, 0.02f);
+        healthBg.rectTransform.anchorMax = new Vector2(0.9f, 0.09f);
+        healthBg.rectTransform.sizeDelta = Vector2.zero;
+        _healthBar = UIFactory.CreatePanel(healthBg.transform, "HealthBarFill", UIFactory.Emerald, false, false);
+        _healthBar.rectTransform.anchorMin = Vector2.zero;
+        _healthBar.rectTransform.anchorMax = Vector2.one;
+        _healthBar.rectTransform.sizeDelta = Vector2.zero;
+        _healthBarRoot = healthBg.gameObject;
+        _healthBarRoot.SetActive(false);
+
         // Traffic-mix row above the plate: one coloured shape per request type passing through.
         GameObject mixObj = new GameObject("MixText", typeof(RectTransform), typeof(TextMeshProUGUI));
         mixObj.transform.SetParent(_labelRoot.transform, false);
@@ -336,7 +350,24 @@ public abstract class BaseNode : MonoBehaviour
 
         if (_labelQueueText != null)
         {
-            _labelQueueText.text = GetLabelStatusText();
+            _labelQueueText.text = IsRepairing ? "REPAIRING" : IsFailed ? "OFFLINE" : GetLabelStatusText();
+        }
+
+        if (IsRepairing)
+        {
+            _queueFillBar.rectTransform.anchorMax = new Vector2(1f - Mathf.Clamp01(_repairTimer / Mathf.Max(0.01f, _repairDuration)), 1f);
+            _queueFillBar.color = UIFactory.Amber;
+        }
+
+        if (_healthBarRoot != null)
+        {
+            bool damaged = CanFail && Health < MaxHealth - 0.5f;
+            if (_healthBarRoot.activeSelf != damaged) _healthBarRoot.SetActive(damaged);
+            if (damaged)
+            {
+                _healthBar.rectTransform.anchorMax = new Vector2(HealthShare, 1f);
+                _healthBar.color = UIFactory.LoadColor(1f - HealthShare);
+            }
         }
 
         // Glyphs of the request types flowing through this node, refreshed a few times a second.
@@ -369,6 +400,7 @@ public abstract class BaseNode : MonoBehaviour
         _basePlate.transform.localPosition = new Vector3(0f, (-transform.position.y + 0.02f) * sy, 0f);
 
         _basePlateRenderer = _basePlate.GetComponent<Renderer>();
+        UIFactory.UseNodeMaterial(_basePlateRenderer, this);
         _basePlateRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         _basePlateBlock = new MaterialPropertyBlock();
         UpdateBasePlate();
@@ -381,7 +413,12 @@ public abstract class BaseNode : MonoBehaviour
         float fill = QueueFill;
         Color baseCol = Color.Lerp(new Color(0.05f, 0.08f, 0.14f), NodeColor, 0.30f);
         Color c = baseCol;
-        if (fill > 0.75f)
+        if (IsFailed)
+        {
+            float blink = Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
+            c = Color.Lerp(new Color(0.10f, 0.02f, 0.03f), new Color(0.80f, 0.12f, 0.12f), blink);
+        }
+        else if (fill > 0.75f)
         {
             float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 8f);
             c = Color.Lerp(baseCol, new Color(0.94f, 0.27f, 0.27f), 0.45f + 0.4f * pulse);
@@ -402,6 +439,11 @@ public abstract class BaseNode : MonoBehaviour
     public virtual bool TryUpgrade()
     {
         if (!CanUpgrade) return false;
+        if (IsFailed)
+        {
+            HUDManager.Instance?.ShowAlert($"{NodeName} is offline — repair it before upgrading", AlertType.Warning);
+            return false;
+        }
         float cost = UpgradeCost;
         if (NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget < cost)
         {
@@ -577,7 +619,7 @@ public abstract class BaseNode : MonoBehaviour
             if (share < 0.05f) continue;
             if (sb.Length > 0) sb.Append(compact ? " " : "   ");
             if (compact) sb.Append(RequestTypeInfo.GetTag(t));
-            else sb.Append($"{RequestTypeInfo.GetTag(t)} <color={RequestTypeInfo.GetHex(t)}>{t}</color> {share * 100f:F0}%");
+            else sb.Append($"{RequestTypeInfo.GetTag(t)}\u00A0<color={RequestTypeInfo.GetHex(t)}>{t}</color>\u00A0{share * 100f:F0}%");
         }
         return sb.ToString();
     }
@@ -602,7 +644,7 @@ public abstract class BaseNode : MonoBehaviour
 
     public virtual bool ReceiveRequest(NetworkRequest req)
     {
-        if (IncomingQueue.Count >= MaxQueueCapacity) return false;
+        if (IsFailed || IncomingQueue.Count >= MaxQueueCapacity) return false;
         IncomingQueue.Enqueue(req);
         return true;
     }
@@ -664,6 +706,7 @@ public abstract class BaseNode : MonoBehaviour
 
     protected virtual void Update()
     {
+        UpdateHealth();
         ProcessQueue();
 
         if (_isSelected && _selectionRing != null)
@@ -689,15 +732,17 @@ public abstract class BaseNode : MonoBehaviour
             if (_isHovered)
             {
                 float glow = 1.3f + Mathf.Sin(Time.unscaledTime * 4f) * 0.15f;
+                Color body = BodyColor;
                 ApplyBodyColor(new Color(
-                    Mathf.Min(NodeColor.r * glow, 1f),
-                    Mathf.Min(NodeColor.g * glow, 1f),
-                    Mathf.Min(NodeColor.b * glow, 1f),
-                    NodeColor.a));
+                    Mathf.Min(body.r * glow, 1f),
+                    Mathf.Min(body.g * glow, 1f),
+                    Mathf.Min(body.b * glow, 1f),
+                    body.a));
             }
-            else if (_wasHovered)
+            else if (_wasHovered || _bodyColorDirty)
             {
-                ApplyBodyColor(NodeColor);
+                ApplyBodyColor(BodyColor);
+                _bodyColorDirty = false;
             }
             _wasHovered = _isHovered;
         }
@@ -717,6 +762,13 @@ public abstract class BaseNode : MonoBehaviour
             ExpireRequest(IncomingQueue.Dequeue());
         }
 
+        // Offline nodes do no work (durable queues still hold their messages).
+        if (IsFailed)
+        {
+            ProcessingTimer = 0f;
+            return;
+        }
+
         if (IncomingQueue.Count == 0)
         {
             ProcessingTimer = 0f;
@@ -724,7 +776,7 @@ public abstract class BaseNode : MonoBehaviour
         }
 
         // Accumulator keeps the real throughput independent of frame rate / sim speed.
-        float interval = 1f / Mathf.Max(0.05f, ProcessingRatePerSecond);
+        float interval = 1f / Mathf.Max(0.05f, EffectiveProcessingRate);
         ProcessingTimer += Time.deltaTime;
 
         int guard = 0;
@@ -750,6 +802,7 @@ public abstract class BaseNode : MonoBehaviour
             // An attack that times out in a queue never reached its target: harmless.
             return;
         }
+        _lastTimeoutAt = Time.time; // it can't keep up: counts as overload (see UpdateHealth)
         DropRequest(req, $"timed out after {req.DeadLine:F0}s waiting at {NodeName}");
     }
 
@@ -802,9 +855,41 @@ public abstract class BaseNode : MonoBehaviour
 
         if (TryDeadLetter(req)) return;
 
-        DropRequest(req, anyCompatible
-            ? $"every downstream queue from {NodeName} is full"
-            : $"no connection from {NodeName} can handle {req.Type} traffic");
+        DropRequest(req, !anyCompatible
+            ? $"no connection from {NodeName} can handle {req.Type} traffic"
+            : LastDeliveryHitOutage
+                ? $"the route out of {NodeName} is down and there is no working alternative"
+                : $"every downstream queue from {NodeName} is full");
+    }
+
+    /// <summary>True when the last failed delivery skipped an offline node or a cut cable.</summary>
+    protected bool LastDeliveryHitOutage { get; private set; }
+
+    /// <summary>False when the target is offline or the cable to it is cut.</summary>
+    protected bool CanReach(BaseNode target) =>
+        target != null && target.IsOnline && !CableLink.IsLinkDown(this, target);
+
+    /// <summary>
+    /// True when losing the route from one node to another would strand traffic: no other
+    /// working output accepts every request type the target has been receiving.
+    /// </summary>
+    public static bool IsOnlyRoute(BaseNode from, BaseNode to)
+    {
+        if (from == null || to == null) return false;
+        foreach (RequestType type in RequestTypeInfo.All)
+        {
+            if (type == RequestType.Malicious || !to.Accepts(type)) continue;
+            if (to.HasRecentTraffic && to.GetMixShare(type) < 0.02f) continue;
+
+            bool alternative = false;
+            foreach (BaseNode other in from.OutputNodes)
+            {
+                if (other == null || other == to || other is DeadLetterQueueNode) continue;
+                if (from.CanReach(other) && other.Accepts(type)) { alternative = true; break; }
+            }
+            if (!alternative) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -815,16 +900,24 @@ public abstract class BaseNode : MonoBehaviour
         target = null;
         _tierServing.Clear();
         _tierAccepting.Clear();
+        anyCompatible = false;
+        LastDeliveryHitOutage = false;
 
         for (int i = 0; i < OutputNodes.Count; i++)
         {
             BaseNode n = OutputNodes[i];
             if (n == null || n is DeadLetterQueueNode) continue;
-            if (n.Serves(req.Type)) _tierServing.Add(n);
-            else if (n.Accepts(req.Type)) _tierAccepting.Add(n);
+            bool serves = n.Serves(req.Type);
+            if (!serves && !n.Accepts(req.Type)) continue;
+
+            // Offline nodes and cut cables still count as compatible: the route exists, it is just down.
+            anyCompatible = true;
+            if (!CanReach(n)) { LastDeliveryHitOutage = true; continue; }
+
+            if (serves) _tierServing.Add(n);
+            else _tierAccepting.Add(n);
         }
 
-        anyCompatible = _tierServing.Count + _tierAccepting.Count > 0;
         if (TryTier(_tierServing, req, out target)) return true;
         if (TryTier(_tierAccepting, req, out target)) return true;
         return false;
@@ -858,7 +951,7 @@ public abstract class BaseNode : MonoBehaviour
 
         for (int i = 0; i < OutputNodes.Count; i++)
         {
-            if (OutputNodes[i] is DeadLetterQueueNode dlq && dlq != null && dlq.ReceiveRequest(req))
+            if (OutputNodes[i] is DeadLetterQueueNode dlq && CanReach(dlq) && dlq.ReceiveRequest(req))
             {
                 RecordTransfer(this, dlq, req.Type);
                 LogVerbose($"[DLQ] {req.Id} diverted from {NodeName} to {dlq.NodeName}.");

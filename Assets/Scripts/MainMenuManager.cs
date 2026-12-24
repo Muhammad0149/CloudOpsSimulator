@@ -20,9 +20,10 @@ public class MainMenuManager : MonoBehaviour
 
     private GameObject _levelSelectModal;
     private GameObject _guideModal;
+    private GameObject _savesModal;
     private TextMeshProUGUI _campaignProgressText;
 
-    private static readonly string[] GeneratedRoots = { "MainMenuRoot", "LevelSelectModal", "GuideModal" };
+    private static readonly string[] GeneratedRoots = { "MainMenuRoot", "LevelSelectModal", "GuideModal", "SavesModal" };
 
     private void Start()
     {
@@ -49,6 +50,7 @@ public class MainMenuManager : MonoBehaviour
         {
             ShowLevelSelect(false);
             ShowGuide(false);
+            CloseSaves();
         }
     }
 
@@ -167,9 +169,9 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.Place(starIcon.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-20f, 0f), new Vector2(20f, 20f));
 
         CreateModeButton(stack, "Btn_Survival", "SURVIVAL",
-            "Endless escalating waves. How long can your network hold?", new Color(0.05f, 0.40f, 0.29f), () => CampaignManager.Instance?.StartSurvivalMode(), false);
+            "Escalating waves and random incidents. How long can your network hold?", new Color(0.05f, 0.40f, 0.29f), () => OpenMode(GameMode.Survival), false);
         CreateModeButton(stack, "Btn_Sandbox", "SANDBOX",
-            "Unlimited budget, no defeat. Experiment with any topology.", new Color(0.40f, 0.24f, 0.08f), () => CampaignManager.Instance?.StartSandboxMode(), false);
+            "Unlimited budget, no defeat. Build anything, then break it on purpose.", new Color(0.40f, 0.24f, 0.08f), () => OpenMode(GameMode.Sandbox), false);
         CreateModeButton(stack, "Btn_Guide", "ARCHITECTURE GUIDE",
             "Controls, request types and which service handles what.", new Color(0.14f, 0.18f, 0.28f), () => ShowGuide(true), false);
 
@@ -268,7 +270,7 @@ public class MainMenuManager : MonoBehaviour
 
     private void BuildLevelSelectModal(Canvas canvas)
     {
-        RectTransform card = CreateModalCard(canvas, "LevelSelectModal", 1180f, out _levelSelectModal);
+        RectTransform card = CreateModalCard(canvas, "LevelSelectModal", 1320f, out _levelSelectModal);
         CampaignManager cm = CampaignManager.Instance;
         List<CampaignLevel> levels = cm != null ? cm.Levels : new List<CampaignLevel>();
 
@@ -276,23 +278,28 @@ public class MainMenuManager : MonoBehaviour
         Text(card, "Sub", "Each scenario introduces a real-world cloud pattern. Clear a level to unlock the next.", 15f, TextAlignmentOptions.Center, UIFactory.TextMuted);
 
         RectTransform grid = UIFactory.CreateRect("LevelGrid", card);
-        grid.gameObject.AddComponent<LayoutElement>().preferredHeight = 360f;
-        HorizontalLayoutGroup h = grid.gameObject.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 18f;
-        h.childControlWidth = true;
-        h.childControlHeight = true;
-        h.childForceExpandWidth = true;
-        h.childForceExpandHeight = true;
+        VerticalLayoutGroup rows = grid.gameObject.AddComponent<VerticalLayoutGroup>();
+        rows.spacing = 16f;
+        rows.childControlWidth = true;
+        rows.childControlHeight = true;
+        rows.childForceExpandWidth = true;
+        rows.childForceExpandHeight = false;
 
         if (levels.Count == 0)
         {
             Text(grid, "Empty", "No campaign levels are assigned to the CampaignManager.", 16f, TextAlignmentOptions.Center, UIFactory.TextMuted);
         }
 
+        const int perRow = 3;
+        RectTransform line = null;
         for (int i = 0; i < levels.Count; i++)
         {
-            CreateLevelCard(grid, levels[i], i, cm);
+            if (i % perRow == 0) line = CreateLevelRow(grid);
+            CreateLevelCard(line, levels[i], i, cm);
         }
+        // Keep the cards of a half-empty last row the same width as the others.
+        for (int i = levels.Count; i > 0 && i % perRow != 0; i++)
+            UIFactory.EqualColumn(UIFactory.CreatePanel(line, "Empty", Color.clear, false, false));
 
         RectTransform row = UIFactory.CreateRect("Buttons", card);
         row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
@@ -300,6 +307,19 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.Place((RectTransform)back.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(220f, 44f));
 
         _levelSelectModal.SetActive(false);
+    }
+
+    private static RectTransform CreateLevelRow(Transform grid)
+    {
+        RectTransform row = UIFactory.CreateRect("Row", grid);
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 316f;
+        HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 16f;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
+        return row;
     }
 
     private void CreateLevelCard(Transform parent, CampaignLevel level, int index, CampaignManager cm)
@@ -311,27 +331,30 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.EqualColumn(card); // same width for every card regardless of text length
         UIFactory.AddOutline(card, unlocked ? new Color(0.16f, 0.24f, 0.38f, 1f) : new Color(0.10f, 0.13f, 0.20f, 1f));
         VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
-        v.padding = new RectOffset(22, 22, 20, 20);
-        v.spacing = 12f;
+        v.padding = new RectOffset(20, 20, 14, 16);
+        v.spacing = 8f;
         v.childControlWidth = true;
         v.childControlHeight = true;
         v.childForceExpandWidth = true;
         v.childForceExpandHeight = false;
 
         string numHex = unlocked ? UIFactory.HexAccent : UIFactory.HexDim;
-        Text(card.transform, "Number", $"<color={numHex}><b>LEVEL {level.LevelNumber}</b></color>", 14f, TextAlignmentOptions.TopLeft);
-        Text(card.transform, "Title", $"<b>{level.LevelTitle}</b>", 22f, TextAlignmentOptions.TopLeft, unlocked ? UIFactory.TextPrimary : UIFactory.TextDim);
-
+        // Level number on the left, stars on the right.
         RectTransform starRow = UIFactory.CreateRect("StarsRow", card.transform);
-        starRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
-        Image[] starImgs = UIFactory.CreateStarRow(starRow, "Stars", 28f, 6f);
+        starRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+        TextMeshProUGUI number = Text(starRow, "Number", $"<color={numHex}><b>LEVEL {level.LevelNumber}</b></color>", 14f, TextAlignmentOptions.MidlineLeft);
+        UIFactory.Fill(number.rectTransform);
+        Image[] starImgs = UIFactory.CreateStarRow(starRow, "Stars", 24f, 6f);
         RectTransform srt = (RectTransform)starImgs[0].transform.parent;
-        srt.anchorMin = new Vector2(0f, 0f);
-        srt.anchorMax = new Vector2(0f, 1f);
-        srt.pivot = new Vector2(0f, 0.5f);
-        srt.sizeDelta = new Vector2(110f, 0f);
-        srt.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleLeft;
+        srt.anchorMin = new Vector2(1f, 0f);
+        srt.anchorMax = new Vector2(1f, 1f);
+        srt.pivot = new Vector2(1f, 0.5f);
+        srt.sizeDelta = new Vector2(100f, 0f);
+        srt.anchoredPosition = Vector2.zero;
+        srt.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleRight;
         UIFactory.SetStars(starImgs, stars);
+
+        Text(card.transform, "Title", $"<b>{level.LevelTitle}</b>", 21f, TextAlignmentOptions.TopLeft, unlocked ? UIFactory.TextPrimary : UIFactory.TextDim);
 
         TextMeshProUGUI desc = Text(card.transform, "Desc", unlocked ? level.Description : $"Clear Level {level.LevelNumber - 1} to unlock this scenario.",
                                     14.5f, TextAlignmentOptions.TopLeft, unlocked ? UIFactory.TextMuted : UIFactory.TextDim);
@@ -341,6 +364,7 @@ public class MainMenuManager : MonoBehaviour
         if (unlocked)
         {
             string facts = $"<color={UIFactory.HexDim}>Budget</color> ${level.StartingBudget:N0}   <color={UIFactory.HexDim}>Goal</color> {level.TargetSuccessfulRequests} served";
+            if (level.RequiredIncidents > 0) facts += $"   <color={UIFactory.HexWarn}>Incidents</color>";
             if (level.MaliciousChance > 0f) facts += $"   <color={UIFactory.HexBad}>Attacks</color>";
             Text(card.transform, "Facts", facts, 13f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
         }
@@ -352,8 +376,49 @@ public class MainMenuManager : MonoBehaviour
             ShowLevelSelect(false);
             CampaignManager.Instance?.StartLevel(index);
         }, 15f);
-        play.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+        play.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
         play.interactable = unlocked;
+    }
+
+    // ─── Saved Games ─────────────────────────────────
+
+    /// <summary>Starts a mode, or shows its saved games first when there are any.</summary>
+    public void OpenMode(GameMode mode)
+    {
+        if (!SaveSystem.HasAny(mode))
+        {
+            StartNewGame(mode);
+            return;
+        }
+
+        CloseSaves();
+        RectTransform card = CreateModalCard(MainCanvas, "SavesModal", 860f, out _savesModal);
+        Text(card, "Header", $"<b>{mode.ToString().ToUpperInvariant()}</b>", 30f);
+        Text(card, "Sub", "Continue a saved game or start a new one. A new game replaces the autosave.", 15f, TextAlignmentOptions.Center, UIFactory.TextMuted);
+        new SaveListView(card, mode, false);
+
+        RectTransform row = UIFactory.CreateRect("Buttons", card);
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 48f;
+        HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 12f;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
+        UIFactory.CreateButton(row, "Back", "BACK", new Color(0.16f, 0.20f, 0.30f), CloseSaves, 15f);
+        UIFactory.CreateButton(row, "New", "NEW GAME ►", new Color(0.05f, 0.45f, 0.30f), () => StartNewGame(mode), 16f);
+    }
+
+    private static void StartNewGame(GameMode mode)
+    {
+        if (mode == GameMode.Sandbox) CampaignManager.Instance?.StartSandboxMode();
+        else CampaignManager.Instance?.StartSurvivalMode();
+    }
+
+    private void CloseSaves()
+    {
+        if (_savesModal != null) Destroy(_savesModal);
+        _savesModal = null;
     }
 
     // ─── Guide ───────────────────────────────────────

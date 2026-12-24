@@ -1,0 +1,73 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: acd30bb6945ac614e8a8bb8457bc2e43, type: 3}
+  m_Name: Level4_SinglePointOfFailure
+  m_EditorClassIdentifier: Assembly-CSharp::CampaignLevel
+  LevelNumber: 4
+  LevelTitle: Single Point of Failure
+  Description: "Cables get cut and servers die. When a part is the only one of its kind, everything behind it stops. Build two of everything that matters, and repair what breaks."
+  ArchitecturalTip: "Two paths beat one fast repair. Give the Database a backup too: a second Database can take over all of its work."
+  StartingBudget: 1500
+  UpkeepMultiplier: 1
+  PreparationSeconds: 90
+  AllowedNodeIndices:
+  - 0
+  - 1
+  - 2
+  - 6
+  - 7
+  - 16
+  RequestsPerSecond: 2.5
+  MaliciousChance: 0
+  StaticChance: 0
+  ReadChance: 0.6
+  WriteChance: 0.4
+  UploadChance: 0
+  SearchChance: 0
+  InferenceChance: 0
+  TargetSuccessfulRequests: 300
+  TargetBlockedAttacks: 0
+  TargetGoodputPercentage: 90
+  TargetBudget: 0
+  MaxAllowedBreaches: 2
+  TimeLimitSeconds: 240
+  EnableIncidents: 1
+  Incidents:
+  - Type: 0
+    AtSeconds: 15
+    Target: 1
+    CableTo: 2
+    Strength: 0
+  - Type: 4
+    AtSeconds: 45
+    Target: 2
+    CableTo: -1
+    Strength: 0
+  - Type: 0
+    AtSeconds: 75
+    Target: 0
+    CableTo: 1
+    Strength: 0
+  - Type: 4
+    AtSeconds: 105
+    Target: 6
+    CableTo: -1
+    Strength: 0
+  - Type: 1
+    AtSeconds: 135
+    Target: 1
+    CableTo: -1
+    Strength: 0
+  ThreeStarGoodput: 97
+  ThreeStarMaxBreaches: 0
+  TwoStarGoodput: 93
+  TwoStarMaxBreaches: 1

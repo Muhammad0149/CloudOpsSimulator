@@ -17,6 +17,10 @@ public class DeadLetterQueueNode : BaseNode
     public override NodeCategory Category => NodeCategory.Messaging;
     public override string Description => "Catches requests that would be dropped. Wire it to a worker to retry them; otherwise parks them.";
 
+    // Durable buffer: being full is its job, and messages survive an outage.
+    protected override bool WearsUnderLoad => false;
+    protected override bool KeepsQueueOnFailure => true;
+
     [Header("DLQ Settings")]
     public float ReprocessingFeePerRequest = 0.25f;
     public float ReputationRestorePerRequest = 0.10f;

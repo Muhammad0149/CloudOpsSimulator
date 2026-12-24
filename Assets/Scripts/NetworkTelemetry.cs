@@ -102,11 +102,7 @@ public class NetworkTelemetry : MonoBehaviour
             _revenueBucketIndex = (_revenueBucketIndex + 1) % _revenueBuckets.Length;
             _revenueThisSecond = 0f;
 
-            float sum = 0f;
-            for (int i = 0; i < _revenueBuckets.Length; i++) sum += _revenueBuckets[i];
-            float window = Mathf.Clamp(SessionTime, 1f, 60f);
-            RevenuePerMinute = sum * (60f / window);
-
+            RecalculateRevenue();
             RecalculateUpkeep();
             CalculateGoodput();
         }
@@ -118,6 +114,8 @@ public class NetworkTelemetry : MonoBehaviour
             DeductNodeUpkeep();
         }
 
+        // Checked before regenerating: the tiny regen below would lift 0 back above 0 every frame.
+        bool reputationLost = Reputation <= 0f;
         ApplyReputationDelta(ReputationRegenPerSecond * Time.deltaTime);
 
         // Sandbox mode: infinite capital and no defeat.
@@ -131,7 +129,7 @@ public class NetworkTelemetry : MonoBehaviour
         {
             TriggerGameOver($"BANKRUPTCY: Operating capital fell below -${Mathf.Abs(BankruptcyThreshold):N0}.");
         }
-        else if (Reputation <= 0f)
+        else if (reputationLost)
         {
             TriggerGameOver("SLA COLLAPSE: Customer reputation reached 0%. Too many requests were dropped or breached.");
         }
@@ -167,6 +165,7 @@ public class NetworkTelemetry : MonoBehaviour
         if (IsGameOver) return;
         IsGameOver = true;
         CalculateGoodput();
+        SaveManager.Instance?.OnGameOver();
         Debug.LogWarning($"[GAME OVER] {reason}");
         Time.timeScale = 0f; // Freeze simulation loop
         HUDManager.Instance?.ShowGameOverModal(reason, SessionTime, TotalRequestsSuccessful, GoodputPercentage, PeakRPS, TotalRevenueEarned);
@@ -240,6 +239,14 @@ public class NetworkTelemetry : MonoBehaviour
             : 100f;
     }
 
+    private void RecalculateRevenue()
+    {
+        float sum = 0f;
+        for (int i = 0; i < _revenueBuckets.Length; i++) sum += _revenueBuckets[i];
+        float window = Mathf.Clamp(SessionTime, 1f, 60f);
+        RevenuePerMinute = sum * (60f / window);
+    }
+
     private void RecalculateUpkeep()
     {
         float total = 0f;
@@ -260,6 +267,56 @@ public class NetworkTelemetry : MonoBehaviour
         float amount = UpkeepPerMinute * (NodeUpkeepInterval / 60f);
         Budget -= amount;
         TotalUpkeepPaid += amount;
+    }
+
+    // ─── Saving ──────────────────────────────────────
+
+    public TelemetryState CaptureState() => new TelemetryState
+    {
+        Budget = Budget, Reputation = Reputation, Goodput = GoodputPercentage,
+        Generated = TotalRequestsGenerated, Successful = TotalRequestsSuccessful, Dropped = TotalRequestsDropped,
+        Throttled = TotalRequestsThrottled, Parked = TotalRequestsParked, Breaches = TotalBreaches, Blocked = TotalBlocked,
+        SessionTime = SessionTime, PeakRps = PeakRPS, Revenue = TotalRevenueEarned, UpkeepPaid = TotalUpkeepPaid,
+        LastDropReason = LastDropReason, LastBreachedNode = LastBreachedNode,
+        RpsHistory = Unroll(RpsHistory, _rpsHistoryIndex),
+        RevenueBuckets = Unroll(_revenueBuckets, _revenueBucketIndex)
+    };
+
+    public void RestoreState(TelemetryState s)
+    {
+        Budget = s.Budget;
+        Reputation = s.Reputation;
+        GoodputPercentage = s.Goodput;
+        TotalRequestsGenerated = s.Generated;
+        TotalRequestsSuccessful = s.Successful;
+        TotalRequestsDropped = s.Dropped;
+        TotalRequestsThrottled = s.Throttled;
+        TotalRequestsParked = s.Parked;
+        TotalBreaches = s.Breaches;
+        TotalBlocked = s.Blocked;
+        SessionTime = s.SessionTime;
+        PeakRPS = s.PeakRps;
+        TotalRevenueEarned = s.Revenue;
+        TotalUpkeepPaid = s.UpkeepPaid;
+        LastDropReason = s.LastDropReason;
+        LastBreachedNode = s.LastBreachedNode;
+
+        // Both ring buffers continue at slot 0, which holds the oldest value.
+        System.Array.Copy(s.RpsHistory, RpsHistory, Mathf.Min(s.RpsHistory.Length, RpsHistory.Length));
+        System.Array.Copy(s.RevenueBuckets, _revenueBuckets, Mathf.Min(s.RevenueBuckets.Length, _revenueBuckets.Length));
+        _rpsHistoryIndex = 0;
+        _revenueBucketIndex = 0;
+        CurrentRPS = RpsHistory[RpsHistoryIndex];
+        RecalculateRevenue();
+        RecalculateUpkeep();
+    }
+
+    /// <summary>Copies a ring buffer in order, oldest value first.</summary>
+    private static float[] Unroll(float[] ring, int oldest)
+    {
+        var result = new float[ring.Length];
+        for (int i = 0; i < ring.Length; i++) result[i] = ring[(oldest + i) % ring.Length];
+        return result;
     }
 
     // ─── Speed Control ───────────────────────────────

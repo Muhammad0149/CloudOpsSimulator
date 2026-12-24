@@ -1,11 +1,10 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using TMPro;
 
-public enum TutorialStepKind { Info, Place, Wire, StartTraffic, WaitServed, WaitBlocked, SelectNode, Finish }
+public enum TutorialStepKind { Info, Place, Wire, StartTraffic, WaitServed, WaitBlocked, WaitIncidents, SelectNode, Finish }
 
 /// <summary>One instruction in a guided tutorial.</summary>
 public class TutorialStep
@@ -17,7 +16,7 @@ public class TutorialStep
     public Vector3 Position;        // Place: exact grid cell
     public Vector3 FromPos;         // Wire: source node cell
     public Vector3 ToPos;           // Wire: target node cell
-    public int Count;               // WaitServed / WaitBlocked
+    public int Count;               // WaitServed / WaitBlocked / WaitIncidents
     internal bool Acknowledged;     // Info / Finish
     internal bool Latched;          // one-shot conditions stay complete
     internal bool Entered;          // SelectNode: only counts selections made after the step began
@@ -50,13 +49,6 @@ public class TutorialManager : MonoBehaviour
     private const float SnapRadius = 3f;
     private const float MatchRadius = 0.75f;
 
-    private static readonly Type[] NodeTypes =
-    {
-        typeof(TrafficGeneratorNode), typeof(LoadBalancerNode), typeof(ComputeNode), typeof(FirewallNode),
-        typeof(CDNNode), typeof(StorageNode), typeof(DatabaseNode), typeof(CacheNode), typeof(MessageQueueNode),
-        typeof(GPUClusterNode), typeof(SearchEngineNode), typeof(AuthNode), typeof(ApiGatewayNode),
-        typeof(ServerlessNode), typeof(DeadLetterQueueNode), typeof(PubSubNode), typeof(ReadReplicaNode)
-    };
     private const string HotkeyChars = "1234567890YUIOPJK";
 
     private static readonly Color Gold = new Color(0.98f, 0.80f, 0.08f, 1f);
@@ -169,14 +161,16 @@ public class TutorialManager : MonoBehaviour
             }
             case 3:
             {
-                Vector3 gen = Cell(-9, 9), fw = Cell(-5.5f, 5.5f), lb = Cell(-2, 2), cpu = Cell(1.5f, -1.5f), cache = Cell(5, -5), db = Cell(8.5f, -8.5f);
+                Vector3 gen = Cell(-9, 9), fw = Cell(-6, 6), idp = Cell(-3, 3), lb = Cell(0, 0), cpu = Cell(3, -3), cache = Cell(6, -6), db = Cell(9, -9);
                 s.Add(Info("Under attack",
                     "Some requests are <color=#F23838>× malicious</color> (spinning red crosses). If one reaches a server, it's a <b>breach</b>: -$25 and a big reputation hit.\n\nAttacks must be stopped at the edge, before anything else."));
                 s.Add(Place(0, gen, "Your users — and the attackers hiding among them."));
                 s.Add(Place(3, fw, "A Firewall blocks about <b>85%</b> of attacks and lets clean traffic through. Always put security first in the chain."));
                 s.Add(Wire(gen, fw, 0, 3, "All public traffic must pass through the Firewall."));
-                s.Add(Place(1, lb, "Behind the Firewall, a Load Balancer distributes the clean traffic."));
-                s.Add(Wire(fw, lb, 3, 1, "Forward the filtered traffic."));
+                s.Add(Place(11, idp, "A few attacks still slip past the Firewall — enough to lose this level. An Identity Provider rejects about <b>90%</b> of what is left."));
+                s.Add(Wire(fw, idp, 3, 11, "Two checks in a row: Firewall first, then identity."));
+                s.Add(Place(1, lb, "Behind both checks, a Load Balancer distributes the clean traffic."));
+                s.Add(Wire(idp, lb, 11, 1, "Forward the verified traffic."));
                 s.Add(Place(2, cpu, "Your application server."));
                 s.Add(Wire(lb, cpu, 1, 2, "Send traffic to the server."));
                 s.Add(Place(7, cache, "Cache the frequent reads."));
@@ -186,7 +180,94 @@ public class TutorialManager : MonoBehaviour
                 s.Add(StartTraffic());
                 s.Add(WaitBlocked(5, "Shields up", "Watch the Firewall flash <b>BLOCKED</b>. Block <b>5 attacks</b>."));
                 s.Add(Finish("Defence in depth",
-                    "Block <b>15 attacks</b> with at most <b>2 breaches</b>. An Identity Provider (key U) behind the Firewall catches most of what slips through."));
+                    "Block <b>15 attacks</b> with at most <b>2 breaches</b>. Two layers of security are far stronger than one: if the Firewall misses an attack, the Identity Provider usually catches it."));
+                break;
+            }
+            case 4:
+            {
+                Vector3 gen = Cell(-8, 8), lb1 = Cell(-1, 6), lb2 = Cell(-6, 1), cpu1 = Cell(4, 1), cpu2 = Cell(-1, -4), db = Cell(5, -5);
+                s.Add(Info("What if it breaks?",
+                    "In this mission things <b>will</b> fail: cables get cut and servers die. If a part is the only one of its kind, losing it stops everything. That is a <b>single point of failure</b>.\n\nYou'll build two of everything that matters."));
+                s.Add(Place(0, gen, "Your users."));
+                s.Add(Place(1, lb1, "The first Load Balancer."));
+                s.Add(Wire(gen, lb1, 0, 1, "The first way in."));
+                s.Add(Place(1, lb2, "A second Load Balancer. If one is unreachable, traffic takes the other."));
+                s.Add(Wire(gen, lb2, 0, 1, "The second way in."));
+                s.Add(Place(2, cpu1, "The first server."));
+                s.Add(Wire(lb1, cpu1, 1, 2, "First Load Balancer → first server."));
+                s.Add(Wire(lb2, cpu1, 1, 2, "Second Load Balancer → first server."));
+                s.Add(Place(2, cpu2, "The second server. Each one can carry most of the traffic if the other dies."));
+                s.Add(Wire(lb1, cpu2, 1, 2, "First Load Balancer → second server."));
+                s.Add(Wire(lb2, cpu2, 1, 2, "Second Load Balancer → second server. Now any one cable or server can fail."));
+                s.Add(Place(6, db, "One Database for now. Remember this one: it's the only part without a backup."));
+                s.Add(Wire(cpu1, db, 2, 6, "First server → Database."));
+                s.Add(Wire(cpu2, db, 2, 6, "Second server → Database."));
+                s.Add(StartTraffic());
+                s.Add(WaitIncidents(1, "A cable is failing",
+                    "Soon a warning appears in the <b>INCIDENTS</b> list (left), with a <b>!</b> badge on the cable. Press <b>SPLICE</b> to fix it. If you act before it breaks, nothing is lost.\n\nMeanwhile the traffic takes your second route."));
+                s.Add(WaitIncidents(2, "A server is about to die",
+                    "Hardware failures give no warning. When it happens, press <b>REPAIR</b>, or select the server and press <b>R</b>.\n\nWatch the other server take over."));
+                s.Add(Finish("Find the last weak spot",
+                    "The <b>Database</b> still has no backup, and more failures are coming. You have the budget for a second one: place it and connect <b>both</b> servers to it.\n\nPress <b>L</b> for the incident report. It names every single point of failure."));
+                break;
+            }
+            case 5:
+            {
+                Vector3 gen = Cell(-10, 10), cdn = Cell(-6, 6), st = Cell(-1, 7), mq = Cell(-3, 1), cpu1 = Cell(3, 1), cpu2 = Cell(-2, -4), cache = Cell(4, -4), db = Cell(8, -8);
+                s.Add(Info("The biggest sale of the year",
+                    "Traffic will jump to several times its normal level, three times. Buying servers for the peak is expensive.\n\nInstead you'll <b>answer most requests early</b> and <b>queue the rest</b> until your servers have time."));
+                s.Add(Place(0, gen, "Shoppers."));
+                s.Add(Place(4, cdn, "Half of this traffic is <color=#4ADE80>● Static</color>: images and pages. A CDN answers <b>95%</b> of it at the edge."));
+                s.Add(Wire(gen, cdn, 0, 4, "Everyone reaches the CDN first."));
+                s.Add(Place(5, st, "Storage holds the original files for the few requests the CDN misses."));
+                s.Add(Wire(cdn, st, 4, 5, "CDN misses go to Storage."));
+                s.Add(Place(8, mq, "The key to this level. A Message Queue holds up to <b>100 requests</b> and gives them 15 extra seconds, so a spike becomes a short wait instead of a pile of errors."));
+                s.Add(Wire(cdn, mq, 4, 8, "Everything that isn't Static waits in the queue."));
+                s.Add(Place(2, cpu1, "Servers take work from the queue at their own pace."));
+                s.Add(Wire(mq, cpu1, 8, 2, "Queue → first server."));
+                s.Add(Place(2, cpu2, "A second worker empties the queue twice as fast."));
+                s.Add(Wire(mq, cpu2, 8, 2, "Queue → second server."));
+                s.Add(Place(7, cache, "Cache the reads so the Database isn't the next bottleneck."));
+                s.Add(Wire(cpu1, cache, 2, 7, "First server → Cache."));
+                s.Add(Wire(cpu2, cache, 2, 7, "Second server → Cache."));
+                s.Add(Place(6, db, "The Database handles the orders (writes) and the reads that aren't cached."));
+                s.Add(Wire(cache, db, 7, 6, "Cache → Database."));
+                s.Add(StartTraffic());
+                s.Add(WaitIncidents(1, "First spike",
+                    "Watch the Message Queue's bar when the spike hits: it fills up, then drains once the rush is over.\n\nIf your servers stay full, the <b>auto-scaler</b> adds copies for $150 each and removes them later."));
+                s.Add(Finish("Bigger ones are coming",
+                    "The next spikes are stronger, and a server will spring a memory leak in between. Restart it as soon as the warning appears.\n\nIn the last spike even the <b>CDN</b> gets more than it can handle. For 3 stars, <b>upgrade it</b> before then (right-click it)."));
+                break;
+            }
+            case 6:
+            {
+                Vector3 gen = Cell(-12, 12), api = Cell(-9, 9), fw = Cell(-6, 6), idp = Cell(-3, 3), lb = Cell(0, 0), cpu1 = Cell(5, 1), cpu2 = Cell(1, -5), db = Cell(6, -6), dlq = Cell(9, -2);
+                s.Add(Info("They're coming for you",
+                    "A botnet will flood you with attacks, each wave stronger than the last. Filters aren't perfect: in a big enough flood, even <b>1 in 100</b> getting through hurts.\n\nSo first <b>limit</b> the flood, then filter it <b>twice</b>."));
+                s.Add(Place(0, gen, "Your users, and the botnet."));
+                s.Add(Place(12, api, "An API Gateway accepts at most <b>12 requests per second</b>. The rest gets a polite <b>429</b> (try again later), which costs far less reputation than an error."));
+                s.Add(Wire(gen, api, 0, 12, "The rate limit comes first."));
+                s.Add(Place(3, fw, "The Firewall blocks 85% of the attacks that are left."));
+                s.Add(Wire(api, fw, 12, 3, "Gateway → Firewall."));
+                s.Add(Place(11, idp, "The Identity Provider rejects 90% of what the Firewall misses."));
+                s.Add(Wire(fw, idp, 3, 11, "Firewall → Identity Provider."));
+                s.Add(Place(1, lb, "Only clean traffic gets this far."));
+                s.Add(Wire(idp, lb, 11, 1, "Identity Provider → Load Balancer."));
+                s.Add(Place(2, cpu1, "The first server."));
+                s.Add(Wire(lb, cpu1, 1, 2, "Load Balancer → first server."));
+                s.Add(Place(2, cpu2, "The second server, as a backup."));
+                s.Add(Wire(lb, cpu2, 1, 2, "Load Balancer → second server."));
+                s.Add(Place(6, db, "The Database."));
+                s.Add(Wire(cpu1, db, 2, 6, "First server → Database."));
+                s.Add(Wire(cpu2, db, 2, 6, "Second server → Database."));
+                s.Add(Place(14, dlq, "A Dead-Letter Queue is a safety net: when the Database is down, it keeps the requests that would have been lost."));
+                s.Add(Wire(cpu1, dlq, 2, 14, "First server → Dead-Letter Queue."));
+                s.Add(Wire(cpu2, dlq, 2, 14, "Second server → Dead-Letter Queue."));
+                s.Add(StartTraffic());
+                s.Add(WaitIncidents(1, "First flood",
+                    "You can't repair a DDoS: the design has to hold. Watch the Gateway answer <b>429</b> while the Firewall and Identity Provider block the rest."));
+                s.Add(Finish("Hold the line",
+                    "Something behind your defences will fail between the floods, so be ready to press <b>REPAIR</b>.\n\nFor 3 stars you need fewer breaches: use your remaining budget for a <b>third security layer</b>, such as a second Firewall between the first one and the Identity Provider."));
                 break;
             }
             default:
@@ -205,6 +286,7 @@ public class TutorialManager : MonoBehaviour
     };
     private static TutorialStep WaitServed(int n, string title, string body) => new TutorialStep { Kind = TutorialStepKind.WaitServed, Count = n, Title = title, Body = body };
     private static TutorialStep WaitBlocked(int n, string title, string body) => new TutorialStep { Kind = TutorialStepKind.WaitBlocked, Count = n, Title = title, Body = body };
+    private static TutorialStep WaitIncidents(int n, string title, string body) => new TutorialStep { Kind = TutorialStepKind.WaitIncidents, Count = n, Title = title, Body = body };
     private static TutorialStep Select(string title, string body) => new TutorialStep { Kind = TutorialStepKind.SelectNode, Title = title, Body = body };
 
     private static TutorialStep Place(int index, Vector3 pos, string why)
@@ -359,6 +441,9 @@ public class TutorialManager : MonoBehaviour
             case TutorialStepKind.WaitBlocked:
                 done = CampaignManager.Instance == null || CampaignManager.Instance.BlockedAttacks >= s.Count;
                 break;
+            case TutorialStepKind.WaitIncidents:
+                done = CampaignManager.Instance == null || CampaignManager.Instance.IncidentsHandled >= s.Count;
+                break;
             case TutorialStepKind.SelectNode:
                 done = s.Entered && NodePlacementManager.Instance != null && NodePlacementManager.Instance.SelectedNode != null;
                 break;
@@ -372,7 +457,6 @@ public class TutorialManager : MonoBehaviour
     /// <summary>Finds the node standing on a tutorial cell (optionally of a given service type).</summary>
     public BaseNode FindNodeAt(Vector3 cell, int nodeIndex)
     {
-        Type wanted = nodeIndex >= 0 && nodeIndex < NodeTypes.Length ? NodeTypes[nodeIndex] : null;
         var nodes = BaseNode.AllNodes;
         for (int i = 0; i < nodes.Count; i++)
         {
@@ -380,7 +464,7 @@ public class TutorialManager : MonoBehaviour
             if (n == null) continue;
             Vector3 p = n.transform.position;
             if (new Vector2(p.x - cell.x, p.z - cell.z).sqrMagnitude > MatchRadius * MatchRadius) continue;
-            if (wanted == null || n.GetType() == wanted) return n;
+            if (NodePlacementManager.IsService(n, nodeIndex)) return n;
         }
         return null;
     }
@@ -492,6 +576,18 @@ public class TutorialManager : MonoBehaviour
                 status = $"Blocked <b>{Mathf.Min(blocked, s.Count)} / {s.Count}</b>";
                 break;
             }
+            case TutorialStepKind.WaitIncidents:
+            {
+                // Point at the fix button for as long as there is something to fix.
+                _highlightTarget = HUDManager.Instance != null ? HUDManager.Instance.FirstFixButtonRect : null;
+                IncidentManager im = IncidentManager.Instance;
+                Incident open = im != null && im.Open.Count > 0 ? im.Open[0] : null;
+                status = open == null ? $"<color={UIFactory.HexDim}>All quiet for now…</color>"
+                    : open.IsBeingFixed ? $"<color={UIFactory.HexGood}>√ Repair in progress…</color>"
+                    : open.IsTrafficEvent ? $"<color={UIFactory.HexWarn}>{IncidentManager.GetTitle(open.Type)}</color> — nothing to fix, your design has to hold"
+                    : $"<color={UIFactory.HexWarn}>{IncidentManager.GetTitle(open.Type)}: {open.TargetName}</color> — press the highlighted button";
+                break;
+            }
             case TutorialStepKind.StartTraffic:
                 status = $"<color={UIFactory.HexDim}>Nothing happens until you press START — take your time.</color>";
                 break;
@@ -579,7 +675,7 @@ public class TutorialManager : MonoBehaviour
 
     /// <summary>After traffic starts the player is free to experiment.</summary>
     private bool IsFreePlayStep(TutorialStep s) =>
-        s.Kind == TutorialStepKind.WaitServed || s.Kind == TutorialStepKind.WaitBlocked ||
+        s.Kind == TutorialStepKind.WaitServed || s.Kind == TutorialStepKind.WaitBlocked || s.Kind == TutorialStepKind.WaitIncidents ||
         s.Kind == TutorialStepKind.SelectNode || s.Kind == TutorialStepKind.Finish;
 
     private static float FlatDistance(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;

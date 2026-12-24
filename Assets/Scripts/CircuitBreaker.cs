@@ -70,6 +70,16 @@ public class CircuitBreaker : MonoBehaviour
         UpdateVisualColor();
     }
 
+    public float CooldownRemaining => State == BreakerState.Open ? _cooldownTimer : 0f;
+
+    /// <summary>Applies saved values without the alerts of a real state change.</summary>
+    public void RestoreState(BreakerState state, float cooldown, int trips)
+    {
+        State = state;
+        _cooldownTimer = cooldown;
+        TripCount = trips;
+    }
+
     public bool CanForward()
     {
         if (State == BreakerState.Closed) return true;
@@ -127,7 +137,7 @@ public class CircuitBreaker : MonoBehaviour
     public void HandleBlockedRequest(NetworkRequest req, BaseNode contextNode)
     {
         // 1. Try Fallback node if assigned
-        if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.ReceiveRequest(req))
+        if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.IsOnline && FallbackNode.ReceiveRequest(req))
         {
             VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f), true);
             BaseNode.RecordTransfer(contextNode, FallbackNode, req.Type);
@@ -215,6 +225,7 @@ public class CircuitBreaker : MonoBehaviour
         if (_ledObj.TryGetComponent<Renderer>(out var ledRend)) ledRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
         _ledRenderer = _ledObj.GetComponent<Renderer>();
+        UIFactory.UseNodeMaterial(_ledRenderer, this);
         _ledPropBlock = new MaterialPropertyBlock();
         UpdateVisualColor();
     }
