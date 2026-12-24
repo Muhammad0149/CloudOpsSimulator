@@ -129,4 +129,3 @@ MonoBehaviour:
   MaxQueueCapacity: 10
   ProcessingRatePerSecond: 2
   OutputNodes: []
-  DetectionChance: 0.85

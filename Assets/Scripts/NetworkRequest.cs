@@ -65,22 +65,9 @@ public static class RequestTypeInfo
     /// <summary>
     /// Visual color for traffic visualizer payloads and legends.
     /// </summary>
-    public static Color GetColor(RequestType type)
-    {
-        switch (type)
-        {
-            case RequestType.Static:    return new Color(0.29f, 0.87f, 0.50f);  // Green
-            case RequestType.Read:      return new Color(0.38f, 0.55f, 1.00f);  // Blue
-            case RequestType.Write:     return new Color(1.00f, 0.60f, 0.20f);  // Orange
-            case RequestType.Upload:    return new Color(0.98f, 0.85f, 0.15f);  // Yellow
-            case RequestType.Search:    return new Color(0.18f, 0.85f, 0.85f);  // Cyan
-            case RequestType.Malicious: return new Color(0.95f, 0.22f, 0.22f);  // Red
-            case RequestType.Inference: return new Color(0.93f, 0.30f, 0.95f);  // Fuchsia
-            default:                    return Color.white;
-        }
-    }
+    public static Color GetColor(RequestType type) => GamePalette.GetTraffic(type);
 
-    public static string GetHex(RequestType type) => "#" + ColorUtility.ToHtmlStringRGB(GetColor(type));
+    public static string GetHex(RequestType type) => GamePalette.GetTrafficHex(type);
 
     /// <summary>
     /// Shape symbol for each type. Packets on the cables use the same shapes, so types can be
@@ -127,6 +114,10 @@ public class NetworkRequest
 {
     public string Id;
     public RequestType Type;
+
+    /// <summary>Kind of attack. Only means something for Malicious requests.</summary>
+    public AttackType Attack;
+
     public float SpawnTime;
     public float DeadLine = 5.0f;
 
@@ -146,7 +137,7 @@ public class NetworkRequest
         Id = $"REQ-{_nextId++:D6}";
         Type = type;
         SpawnTime = Time.time;
-        DeadLine = RequestTypeInfo.GetDeadline(type);
+        DeadLine = RequestTypeInfo.GetDeadline(type) * SandboxRules.DeadlineScale;
     }
 
     /// <summary>Seconds elapsed since the request entered the system.</summary>
@@ -163,7 +154,8 @@ public class NetworkRequest
         {
             SpawnTime = SpawnTime,
             DeadLine = DeadLine,
-            IsFanOutCopy = true
+            IsFanOutCopy = true,
+            Attack = Attack
         };
     }
 }

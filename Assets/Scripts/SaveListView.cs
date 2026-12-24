@@ -9,18 +9,14 @@ using UnityEngine.UI;
 /// </summary>
 public class SaveListView
 {
-    private static readonly Color SaveColor = new Color(0.05f, 0.42f, 0.28f, 1f);
-    private static readonly Color LoadColor = new Color(0.08f, 0.32f, 0.55f, 1f);
+    private static readonly Color SaveColor = UIFactory.ButtonPrimary;
+    private static readonly Color LoadColor = UIFactory.ButtonSelected;
     private static readonly Color DeleteColor = new Color(0.30f, 0.10f, 0.14f, 1f);
 
     private readonly RectTransform _rows;
     private readonly TextMeshProUGUI _status;
     private readonly GameMode _mode;
     private readonly bool _inGame;
-
-    // A button that destroys something asks once more before it acts.
-    private Button _asking;
-    private string _askingLabel;
 
     /// <param name="inGame">Offer SAVE, and ask before loading (the current game would be lost).</param>
     public SaveListView(Transform parent, GameMode mode, bool inGame)
@@ -43,7 +39,6 @@ public class SaveListView
 
     public void Refresh(string status = "")
     {
-        _asking = null;
         _status.text = status;
         for (int i = _rows.childCount - 1; i >= 0; i--)
         {
@@ -81,36 +76,28 @@ public class SaveListView
         UIFactory.EqualColumn(text); // takes the space the buttons leave
 
         bool used = save != null || problem != null;
-        if (_inGame && !auto) AddButton(row.transform, used ? "OVERWRITE" : "SAVE", SaveColor, 116f, used, () => Save(slot));
-        if (save != null) AddButton(row.transform, "LOAD", LoadColor, 96f, _inGame, () => Load(slot));
-        if (used) AddButton(row.transform, "DELETE", DeleteColor, 96f, true, () => Delete(slot));
+        if (_inGame && !auto) AddButton(row.transform, used ? "OVERWRITE" : "SAVE", SaveColor, 116f, () =>
+        {
+            if (used) Ask($"Overwrite slot {slot}?", $"{details}\nis replaced by the current game. This can't be undone.", "OVERWRITE", () => Save(slot));
+            else Save(slot);
+        });
+        if (save != null) AddButton(row.transform, "LOAD", LoadColor, 96f, () =>
+        {
+            if (_inGame) Ask($"Load {(auto ? "the autosave" : $"slot {slot}")}?", "The current game ends. Anything since its last save is lost.", "LOAD", () => Load(slot));
+            else Load(slot);
+        });
+        if (used) AddButton(row.transform, "DELETE", DeleteColor, 96f, () =>
+            Ask($"Delete {(auto ? "the autosave" : $"slot {slot}")}?", $"{details}\nThis can't be undone.", "DELETE", () => Delete(slot)));
     }
 
-    private void AddButton(Transform row, string label, Color color, float width, bool ask, Action action)
+    private static void AddButton(Transform row, string label, Color color, float width, UnityEngine.Events.UnityAction action)
     {
-        Button button = null;
-        button = UIFactory.CreateButton(row, label, label, color, () =>
-        {
-            if (ask && _asking != button)
-            {
-                Ask(button, label);
-                return;
-            }
-            action();
-        }, 14f);
+        Button button = UIFactory.CreateButton(row, label, label, color, action, 14f);
         button.gameObject.AddComponent<LayoutElement>().preferredWidth = width;
     }
 
-    private void Ask(Button button, string label)
-    {
-        if (_asking != null) UIFactory.GetLabel(_asking).text = $"<b>{_askingLabel}</b>";
-        _asking = button;
-        _askingLabel = label;
-        UIFactory.GetLabel(button).text = "<b>SURE?</b>";
-        _status.text = $"<color={UIFactory.HexWarn}>" + (label == "LOAD"
-            ? "Loading ends the current game. Press again to confirm."
-            : "This can't be undone. Press again to confirm.") + "</color>";
-    }
+    /// <summary>Asks before something is lost, naming the save it is about.</summary>
+    private void Ask(string title, string body, string confirm, Action action) => ConfirmDialog.Show(_rows, title, body, confirm, action);
 
     private void Save(int slot)
     {

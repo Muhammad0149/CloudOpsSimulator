@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 using TMPro;
 
 /// <summary>
-/// Modal screens for the HUD: pause menu, help / how-to-play, campaign briefing,
+/// Modal screens for the HUD: pause menu, guide, settings, campaign briefing,
 /// game over and victory. Opening a modal pauses the simulation and blocks world
 /// input; closing the last one restores the previous speed.
 /// </summary>
@@ -37,13 +37,29 @@ public partial class HUDManager
 
     /// <summary>True while any modal screen is visible.</summary>
     public bool IsModalOpen =>
-        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsActive(_reportModal) || IsActive(_savesModal) || IsEndScreenShown;
+        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsActive(_reportModal) || IsActive(_savesModal) || IsActive(_settingsModal) || ConfirmDialog.IsOpen || IsEndScreenShown;
 
     public bool IsEndScreenShown => IsActive(_gameOverModal) || IsActive(_victoryModal);
 
     /// <summary>World input (placement, camera, hover, undo) should be ignored.</summary>
     public bool IsInputBlocked =>
         IsModalOpen || (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.IsGameOver);
+
+    /// <summary>The window the keyboard moves through, or null while the game itself has the keys.</summary>
+    private Transform FrontWindow(out string escape)
+    {
+        escape = "cancel";
+        if (ConfirmDialog.IsOpen) return ConfirmDialog.Current.transform;
+        escape = "back";
+        foreach (GameObject modal in new[] { _reportModal, _savesModal, _settingsModal, _helpModal })
+            if (IsActive(modal)) return modal.transform;
+        escape = "begin";
+        if (IsActive(_briefingModal)) return _briefingModal.transform;
+        escape = "resume";
+        if (IsActive(_pauseModal)) return _pauseModal.transform;
+        escape = null;
+        return IsActive(_gameOverModal) ? _gameOverModal.transform : IsActive(_victoryModal) ? _victoryModal.transform : null;
+    }
 
     private static bool IsActive(GameObject go) => go != null && go.activeSelf;
 
@@ -60,6 +76,7 @@ public partial class HUDManager
         CreateVictoryModal(root);
         CreateReportModal(root);
         CreateSavesModal(root);
+        CreateSettingsModal(root);
     }
 
     /// <summary>Full-screen dimmed backdrop with a centered, auto-height card.</summary>
@@ -166,10 +183,16 @@ public partial class HUDManager
         Keyboard kb = Keyboard.current;
         if (kb == null || _modalChangedFrame == Time.frameCount) return;
 
+        if (ConfirmDialog.IsOpen)
+        {
+            if (kb.escapeKey.wasPressedThisFrame) ConfirmDialog.Current.Cancel();
+            return;
+        }
+
         // The report can sit on top of an end screen, so it is handled first.
         if (IsActive(_reportModal))
         {
-            if (kb.escapeKey.wasPressedThisFrame || kb.lKey.wasPressedThisFrame) CloseReport();
+            if (kb.escapeKey.wasPressedThisFrame || GameKeys.Down(GameAction.Report)) CloseReport();
             return;
         }
         if (IsActive(_savesModal))
@@ -177,15 +200,20 @@ public partial class HUDManager
             if (kb.escapeKey.wasPressedThisFrame) CloseSaves();
             return;
         }
+        if (IsActive(_settingsModal))
+        {
+            if (kb.escapeKey.wasPressedThisFrame && !_settings.HandleEscape()) CloseSettings();
+            return;
+        }
         if (IsEndScreenShown) return;
 
-        if (kb.lKey.wasPressedThisFrame)
+        if (GameKeys.Down(GameAction.Report))
         {
             ToggleReport();
             return;
         }
 
-        if (kb.hKey.wasPressedThisFrame || kb.f1Key.wasPressedThisFrame)
+        if (GameKeys.Down(GameAction.Help))
         {
             if (!IsActive(_briefingModal)) ToggleHelp();
             return;
@@ -264,6 +292,7 @@ public partial class HUDManager
         if (_phaseCard != null) _phaseCard.SetActive(visible);
         if (_trafficCard != null) _trafficCard.SetActive(visible);
         if (_incidentCard != null && !visible) _incidentCard.SetActive(false); // UpdateIncidentCard shows it
+        if (_sandboxCard != null) _sandboxCard.SetActive(visible);
         if (_alertStack != null) _alertStack.gameObject.SetActive(visible);
         if (!visible)
         {
@@ -288,6 +317,26 @@ public partial class HUDManager
         else SceneManager.LoadScene(CampaignManager.MenuSceneName);
     }
 
+    private static bool HasNetwork => BaseNode.AllNodes.Count > 0;
+    private static bool IsCampaign => CampaignManager.Instance != null && CampaignManager.Instance.IsCampaign;
+
+    /// <summary>Restarting from the pause menu loses the running game, so it asks first.</summary>
+    private void AskRestart()
+    {
+        if (!HasNetwork) RestartScene();
+        else if (IsCampaign)
+            ConfirmDialog.Show(this, "Restart the level?", "The network you built in this level is lost. Your stars are kept.", "RESTART", RestartScene);
+        else
+            ConfirmDialog.Show(this, "Start over?", "The new game soon replaces this one's autosave. Save it to a slot first if you want to keep it.", "START OVER", RestartScene);
+    }
+
+    /// <summary>Only a campaign level is lost by leaving; the other modes save themselves.</summary>
+    private void AskMainMenu()
+    {
+        if (!HasNetwork || !IsCampaign) GoToMainMenu();
+        else ConfirmDialog.Show(this, "Leave the level?", "The network you built in this level is lost. Your stars are kept.", "LEAVE", GoToMainMenu);
+    }
+
     // ─────────────────────────────────────────────────
     //  Pause Menu
     // ─────────────────────────────────────────────────
@@ -300,97 +349,58 @@ public partial class HUDManager
         ModalText(card, "Sub", "The simulation is frozen. Take your time.", 14f, TextAlignmentOptions.Center, UIFactory.TextMuted);
         Spacer(card, 6f);
 
-        AddMenuButton(card, "RESUME", new Color(0.05f, 0.42f, 0.28f, 1f), () => CloseModal(_pauseModal));
-        AddMenuButton(card, "HOW TO PLAY", new Color(0.08f, 0.22f, 0.40f, 1f), () => ToggleHelp());
+        AddMenuButton(card, "RESUME", UIFactory.ButtonPrimary, () => CloseModal(_pauseModal), () => "Esc");
+        AddMenuButton(card, "GUIDE", new Color(0.08f, 0.22f, 0.40f, 1f), () => ToggleHelp(), () => GameKeys.Label(GameAction.Help));
         CampaignManager cmp = CampaignManager.Instance;
         if (cmp == null || !cmp.IsCampaign || cmp.CurrentLevel.EnableIncidents)
-            AddMenuButton(card, "INCIDENT REPORT", new Color(0.08f, 0.22f, 0.40f, 1f), ToggleReport);
+            AddMenuButton(card, "INCIDENT REPORT", new Color(0.08f, 0.22f, 0.40f, 1f), ToggleReport, () => GameKeys.Label(GameAction.Report));
         if (SaveSystem.Supports(CurrentMode))
             AddMenuButton(card, "SAVE / LOAD", new Color(0.08f, 0.22f, 0.40f, 1f), OpenSaves);
-        AddMenuButton(card, "RESTART", new Color(0.16f, 0.20f, 0.30f, 1f), RestartScene);
-        AddMenuButton(card, "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), GoToMainMenu);
+        AddMenuButton(card, "SETTINGS", new Color(0.08f, 0.22f, 0.40f, 1f), OpenSettings);
+        AddMenuButton(card, "RESTART", new Color(0.16f, 0.20f, 0.30f, 1f), AskRestart);
+        AddMenuButton(card, "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), AskMainMenu);
 
-        ModalText(card, "Hint", "Esc to resume", 12f, TextAlignmentOptions.Center, UIFactory.TextDim);
+        string leaving = IsCampaign ? "Leaving a level loses the network you built in it." : "The game saves itself when you leave.";
+        ModalText(card, "Hint", leaving, 14f, TextAlignmentOptions.Center, UIFactory.TextDim);
     }
 
-    private void AddMenuButton(Transform card, string label, Color color, UnityEngine.Events.UnityAction action)
+    /// <param name="key">The key that does the same during the game, shown at the right edge.</param>
+    private void AddMenuButton(Transform card, string label, Color color, UnityEngine.Events.UnityAction action, System.Func<string> key = null)
     {
         Button b = UIFactory.CreateButton(card, label, label, color, action, 16f);
         b.gameObject.AddComponent<LayoutElement>().preferredHeight = 48f;
+        if (key == null) return;
+        TextMeshProUGUI hint = UIFactory.CreateText(b.transform, "Key", key(), 14f, TextAlignmentOptions.MidlineRight, UIFactory.TextMuted);
+        UIFactory.Fill(hint.rectTransform, 0f, 0f, 16f, 0f);
+        _menuKeyHints.Add((hint, key));
     }
 
     // ─────────────────────────────────────────────────
-    //  Help / How to play
+    //  Guide & Settings
     // ─────────────────────────────────────────────────
+
+    private GameObject _settingsModal;
+    private SettingsView _settings;
 
     private void CreateHelpModal(Transform root)
     {
-        RectTransform card = CreateModal(root, "HelpOverlay", 1040f, out _helpModal);
-
-        ModalText(card, "Title", $"<b>HOW TO PLAY</b>", 28f);
-        ModalText(card, "Sub",
-            "Design a cloud architecture that serves incoming requests before their deadlines, keeps attackers out and stays profitable.",
-            15f, TextAlignmentOptions.Center, UIFactory.TextMuted);
-        Divider(card);
-
-        RectTransform cols = UIFactory.CreateRect("Columns", card);
-        HorizontalLayoutGroup h = cols.gameObject.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 36f;
-        h.childControlWidth = true;
-        h.childControlHeight = true;
-        h.childForceExpandWidth = true;
-        h.childForceExpandHeight = false;
-
-        string k = UIFactory.HexAccent;
-        string m = UIFactory.HexMuted;
-        string controls =
-            $"<color={k}><b>CONTROLS</b></color>\n" +
-            $"<color={m}>1–0, Y–K or dock</color>   Arm a service, click grid to place\n" +
-            $"<color={m}>Shift + Click</color>   Place several of the same\n" +
-            $"<color={m}>Click node → node</color>   Wire output (or drag)\n" +
-            $"<color={m}>Right-click node</color>   Upgrade / unwire / sell\n" +
-            $"<color={m}>R</color>   Repair selected node or its cut cable\n" +
-            $"<color={m}>L</color>   Incident report\n" +
-            $"<color={m}>Del</color>   Sell selected node\n" +
-            $"<color={m}>Ctrl + Z</color>   Undo (full refund within 10s)\n" +
-            $"<color={m}>WASD / Wheel / F</color>   Pan / zoom / fit view\n" +
-            $"<color={m}>Space,  + / −</color>   Pause, change speed\n" +
-            $"<color={m}>Esc</color>   Cancel / pause menu";
-
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"<color={k}><b>REQUESTS & WHERE THEY GO</b></color>\n");
-        foreach (RequestType t in RequestTypeInfo.All)
-        {
-            string hint = RequestTypeInfo.GetDestinationHint(t);
-            string reward = t == RequestType.Malicious ? "" : $" <color={UIFactory.HexDim}>${RequestTypeInfo.GetReward(t):0.00}</color>";
-            sb.Append($"{RequestTypeInfo.GetTag(t)} <b>{t}</b>{reward}  <color={m}>{hint}</color>\n");
-        }
-
-        TextMeshProUGUI left = UIFactory.CreateText(cols, "Controls", controls, 14.5f, TextAlignmentOptions.TopLeft);
-        left.lineSpacing = 12f;
-        TextMeshProUGUI right = UIFactory.CreateText(cols, "Requests", sb.ToString().TrimEnd(), 14.5f, TextAlignmentOptions.TopLeft);
-        right.lineSpacing = 12f;
-        UIFactory.EqualColumn(left);
-        UIFactory.EqualColumn(right);
-
-        Divider(card);
-        string g = UIFactory.HexGood;
-        ModalText(card, "Rules",
-            $"<color={k}><b>THE RULES</b></color>\n" +
-            $"Every request has a deadline — if it waits too long in a queue it is <color=#FB923C>dropped</color>. " +
-            $"Attacks that reach a server cause a <color={UIFactory.HexBad}>breach</color> (-$25, -5 reputation). " +
-            $"Each node costs <color={UIFactory.HexWarn}>upkeep</color> every minute; served requests earn <color={g}>revenue</color>. " +
-            $"You lose if the budget falls below -$1,000 or reputation hits 0%. Cables glow amber → red as the target fills up.\n" +
-            $"In Survival, overloaded nodes <color={UIFactory.HexWarn}>wear out</color> and things break: cables, servers, traffic. " +
-            $"A <color={UIFactory.HexWarn}>!</color> badge is a warning — fix it in time and it never happens. A second route keeps traffic flowing when one fails.",
-            14f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary).lineSpacing = 8f;
-
-        RectTransform row = ModalButtonRow(card);
-        Button close = UIFactory.CreateButton(row, "Close", "GOT IT", new Color(0.05f, 0.42f, 0.28f, 1f), () => CloseHelp(), 16f);
-        close.gameObject.AddComponent<LayoutElement>().preferredWidth = 240f;
-        h = row.GetComponent<HorizontalLayoutGroup>();
-        h.childForceExpandWidth = false;
+        GuideView.Create(CreateModal(root, "HelpOverlay", 1280f, out _helpModal), CloseHelp);
     }
+
+    private void CreateSettingsModal(Transform root)
+    {
+        RectTransform card = CreateModal(root, "Settings", 1120f, out _settingsModal);
+        // It opens on top of the pause menu, which must not shine through.
+        _settingsModal.GetComponent<Image>().color = new Color(UIFactory.Backdrop.r, UIFactory.Backdrop.g, UIFactory.Backdrop.b, 0.97f);
+        _settings = SettingsView.Create(card, CloseSettings);
+    }
+
+    public void OpenSettings()
+    {
+        if (!IsEndScreenShown) OpenModal(_settingsModal);
+    }
+
+    private void CloseSettings() => CloseModal(_settingsModal); // the pause menu underneath stays open
 
     // ─────────────────────────────────────────────────
     //  Campaign Briefing
@@ -402,7 +412,7 @@ public partial class HUDManager
         if (cm == null || !cm.IsCampaign) return;
         CampaignLevel lvl = cm.CurrentLevel;
 
-        RectTransform card = CreateModal(root, "Briefing", 720f, out _briefingModal, new Color(0.06f, 0.73f, 0.51f, 0.55f));
+        RectTransform card = CreateModal(root, "Briefing", 720f, out _briefingModal, new Color(UIFactory.Emerald.r, UIFactory.Emerald.g, UIFactory.Emerald.b, 0.55f));
 
         ModalText(card, "Kicker", $"<color={UIFactory.HexGood}><b>MISSION BRIEFING · LEVEL {lvl.LevelNumber}</b></color>", 13f);
         ModalText(card, "Title", $"<b>{lvl.LevelTitle}</b>", 30f);
@@ -460,17 +470,17 @@ public partial class HUDManager
             if (_briefingTutorialDefault)
             {
                 UIFactory.CreateButton(row, "NoGuide", "PLAY WITHOUT GUIDE", new Color(0.16f, 0.20f, 0.30f, 1f), () => BeginMission(false), 14f);
-                UIFactory.CreateButton(row, "Begin", "START TUTORIAL ►", new Color(0.55f, 0.42f, 0.02f, 1f), () => BeginMission(true), 17f);
+                UIFactory.CreateButton(row, "Begin", "START TUTORIAL ►", UIFactory.ButtonTutorial, () => BeginMission(true), 17f).gameObject.AddComponent<DefaultFocus>();
             }
             else
             {
                 UIFactory.CreateButton(row, "Replay", "REPLAY TUTORIAL", new Color(0.30f, 0.24f, 0.04f, 1f), () => BeginMission(true), 14f);
-                UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", new Color(0.05f, 0.45f, 0.30f, 1f), () => BeginMission(false), 17f);
+                UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", UIFactory.ButtonPrimary, () => BeginMission(false), 17f).gameObject.AddComponent<DefaultFocus>();
             }
         }
         else
         {
-            UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", new Color(0.05f, 0.45f, 0.30f, 1f), () => BeginMission(false), 17f);
+            UIFactory.CreateButton(row, "Begin", "BEGIN MISSION ►", UIFactory.ButtonPrimary, () => BeginMission(false), 17f).gameObject.AddComponent<DefaultFocus>();
         }
     }
 
@@ -492,7 +502,7 @@ public partial class HUDManager
 
     private void CreateGameOverModal(Transform root)
     {
-        RectTransform card = CreateModal(root, "GameOverModal", 620f, out _gameOverModal, new Color(0.94f, 0.27f, 0.27f, 0.6f));
+        RectTransform card = CreateModal(root, "GameOverModal", 620f, out _gameOverModal, new Color(UIFactory.Rose.r, UIFactory.Rose.g, UIFactory.Rose.b, 0.6f));
 
         _gameOverTitle = ModalText(card, "Title", "", 32f);
         _gameOverReason = ModalText(card, "Reason", "", 16f, TextAlignmentOptions.Center, new Color(0.99f, 0.65f, 0.65f));
@@ -502,7 +512,7 @@ public partial class HUDManager
         Spacer(card, 4f);
 
         RectTransform row = ModalButtonRow(card, 50f);
-        _gameOverRetryBtn = UIFactory.CreateButton(row, "Retry", "TRY AGAIN", new Color(0.08f, 0.32f, 0.55f, 1f), RestartScene, 16f);
+        _gameOverRetryBtn = UIFactory.CreateButton(row, "Retry", "TRY AGAIN", UIFactory.ButtonSelected, RestartScene, 16f);
         _gameOverReportBtn = UIFactory.CreateButton(row, "Report", "INCIDENT REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 16f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), GoToMainMenu, 16f);
     }
@@ -537,7 +547,7 @@ public partial class HUDManager
             if (!string.IsNullOrEmpty(t.LastDropReason))
                 sb.Append($"\n\n<color={UIFactory.HexWarn}>Last drop:</color> <color={m}>{t.LastDropReason}</color>");
             if (!string.IsNullOrEmpty(t.LastBreachedNode))
-                sb.Append($"\n<color={UIFactory.HexBad}>Last breach at:</color> <color={m}>{t.LastBreachedNode} — put a Firewall or Identity Provider in front of it.</color>");
+                sb.Append($"\n<color={UIFactory.HexBad}>Last breach:</color> <color={m}>{AttackTypeInfo.GetName(t.LastBreach)} at {t.LastBreachedNode}. {AttackTypeInfo.GetAdvice(t.LastBreach)}.</color>");
         }
         IncidentManager im = IncidentManager.Instance;
         bool hasIncidents = im != null && im.IncidentsEnabled && im.History.Count > 0;
@@ -548,11 +558,29 @@ public partial class HUDManager
             if (fix >= 0f) sb.Append($"      <color={m}>Average time to fix</color>  <b>{fix:F0}s</b>");
         }
         _gameOverReportBtn.gameObject.SetActive(hasIncidents);
+        sb.Append($"\n\n<color={UIFactory.HexAccent}><b>WHAT TO TRY</b></color>\n{GetRecoveryAdvice(t)}");
         _gameOverStats.text = sb.ToString();
 
         _gameOverModal.SetActive(true);
         _gameOverModal.transform.SetAsLastSibling();
         _modalChangedFrame = Time.frameCount;
+    }
+
+    /// <summary>A next step that fits the way the game was lost.</summary>
+    private static string GetRecoveryAdvice(NetworkTelemetry t)
+    {
+        if (t == null) return "";
+        CampaignManager cm = CampaignManager.Instance;
+        // Attacks cost money and reputation too, so they are looked at first.
+        bool tooManyBreaches = IsCampaign && cm.Breaches > cm.CurrentLevel.MaxAllowedBreaches;
+        if (tooManyBreaches || (t.TotalBreaches >= 5 && t.TotalBreaches > t.TotalRequestsDropped))
+            return "Put a Firewall right behind the Traffic Generator, so nothing can get around it." +
+                   (cm == null || cm.IsNodeAllowed(11) ? " Add an Identity Provider against password guessing." : "");
+        if (t.Budget <= t.BankruptcyThreshold)
+            return "Every service costs upkeep. Start with a small network, add to it when the traffic grows, and sell what stands idle.";
+        if (IsCampaign && t.Reputation > 5f)
+            return "The time ran out. Build the whole path before you press START, then use the time for upgrades.";
+        return "Look for the service whose bar fills up first. Upgrade it, or add a second one behind a Load Balancer.";
     }
 
     // ─────────────────────────────────────────────────
@@ -583,12 +611,13 @@ public partial class HUDManager
         CampaignManager cmv = CampaignManager.Instance;
         if (cmv != null && cmv.IsCampaign && cmv.CurrentLevel.EnableIncidents)
             UIFactory.CreateButton(row, "Report", "REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 15f);
-        _victoryNextBtn = UIFactory.CreateButton(row, "Next", "NEXT LEVEL ►", new Color(0.05f, 0.45f, 0.30f, 1f), () =>
+        _victoryNextBtn = UIFactory.CreateButton(row, "Next", "NEXT LEVEL ►", UIFactory.ButtonPrimary, () =>
         {
             Time.timeScale = 1f;
             if (CampaignManager.Instance != null) CampaignManager.Instance.StartNextLevel();
             else GoToMainMenu();
         }, 15f);
+        _victoryNextBtn.gameObject.AddComponent<DefaultFocus>();
     }
 
     public void ShowVictoryModal(string title, int stars, int completed, float goodput, float time)
@@ -631,6 +660,11 @@ public partial class HUDManager
 
     private IEnumerator AnimateStars(int earned)
     {
+        if (GameSettings.ReduceMotion)
+        {
+            UIFactory.SetStars(_victoryStars, earned);
+            yield break;
+        }
         for (int i = 0; i < _victoryStars.Length; i++)
         {
             Image star = _victoryStars[i];

@@ -5,6 +5,7 @@ using UnityEngine;
 ///  1. A preparation phase (no traffic) so the player can build a starter topology.
 ///  2. Traffic flows. In Survival/Sandbox, escalating waves raise RPS and attack frequency.
 ///     In Campaign mode traffic stays at the level's fixed profile.
+///     In Sandbox the player sets the traffic, including whether it grows (see <see cref="SandboxRules"/>).
 /// </summary>
 public class WaveManager : MonoBehaviour
 {
@@ -43,7 +44,19 @@ public class WaveManager : MonoBehaviour
     public float WaveProgress => WaveDurationSeconds > 0 ? Mathf.Clamp01(WaveTimer / WaveDurationSeconds) : 0f;
 
     /// <summary>Traffic multiplier for this wave (1.0 = wave 1).</summary>
-    public float DifficultyMultiplier => 1f + (Mathf.Max(0, CurrentWave - 1) * RpsMultiplierPerWave);
+    public float DifficultyMultiplier => 1f + (Mathf.Max(0, CurrentWave - 1) * GrowthPerWave);
+
+    private float GrowthPerWave => SandboxRules.Active ? SandboxRules.Current.GrowthPerWave : RpsMultiplierPerWave;
+
+    // Survival starts with attacks a Firewall can handle. The others join later.
+    //                                              Flood Injection Passwords Malware
+    private static readonly int[] EarlyAttackMix  = { 60, 40, 0, 0 };
+    private static readonly int[] MiddleAttackMix = { 40, 30, 30, 0 };
+    private const int PasswordsFromWave = 3;
+    private const int MalwareFromWave = 5;
+
+    private int[] CurrentAttackMix =>
+        CurrentWave >= MalwareFromWave ? AttackTypeInfo.DefaultMix : CurrentWave >= PasswordsFromWave ? MiddleAttackMix : EarlyAttackMix;
 
     public float CurrentMaliciousWeight =>
         Mathf.Min(MaxMaliciousWeight, BaseMaliciousWeight + Mathf.Max(0, CurrentWave - 1) * MaliciousChanceIncrease);
@@ -85,6 +98,14 @@ public class WaveManager : MonoBehaviour
         }
 
         if (!EscalationEnabled) return;
+
+        if (SandboxRules.Active && GrowthPerWave <= 0f)
+        {
+            // Steady traffic. Growth starts from the chosen rate again when it is switched on.
+            CurrentWave = 1;
+            WaveTimer = 0f;
+            return;
+        }
 
         WaveTimer += Time.deltaTime;
         if (WaveTimer >= WaveDurationSeconds)
@@ -141,14 +162,24 @@ public class WaveManager : MonoBehaviour
         CurrentWave++;
         WaveTimer = 0f;
 
-        string msg = CurrentWave == 1
+        string msg = SandboxRules.Active
+            ? (CurrentWave == 1 ? "Traffic is live!" : $"Traffic is growing — now x{DifficultyMultiplier:0.##}")
+            : CurrentWave == 1
             ? "WAVE 1 — Traffic is live!"
             : $"WAVE {CurrentWave} INCOMING — Traffic x{DifficultyMultiplier:F2}, attacks {CurrentMaliciousWeight * 100f:F0}%";
         HUDManager.Instance?.ShowAlert(msg, CurrentWave == 1 ? AlertType.Info : AlertType.Warning);
+        if (!SandboxRules.Active)
+        {
+            if (CurrentWave == PasswordsFromWave) AnnounceAttack(AttackType.Passwords);
+            if (CurrentWave == MalwareFromWave) AnnounceAttack(AttackType.Malware);
+        }
         Debug.Log($"[WAVE] Wave {CurrentWave} started. Difficulty x{DifficultyMultiplier:F2}");
 
         ApplyWaveScaling();
     }
+
+    private static void AnnounceAttack(AttackType type) =>
+        HUDManager.Instance?.ShowAlert($"New attack: {AttackTypeInfo.GetName(type)}. {AttackTypeInfo.GetAdvice(type)}.", AlertType.Warning);
 
     /// <summary>
     /// Applies the current traffic profile to every generator in the scene.
@@ -165,12 +196,18 @@ public class WaveManager : MonoBehaviour
     public void ApplyTo(TrafficGeneratorNode gen)
     {
         if (gen == null) return;
+        gen.FloodSurge = 0f;
 
+        if (SandboxRules.Active)
+        {
+            SandboxRules.Current.ApplyTo(gen, DifficultyMultiplier);
+        }
         // Campaign levels define a fixed traffic profile.
-        if (CampaignManager.Instance == null || !CampaignManager.Instance.ApplyLevelProfile(gen))
+        else if (CampaignManager.Instance == null || !CampaignManager.Instance.ApplyLevelProfile(gen))
         {
             gen.RequestsPerSecond = BaseRequestsPerSecond * DifficultyMultiplier;
             gen.MaliciousChance = CurrentMaliciousWeight;
+            gen.AttackMix = CurrentAttackMix;
         }
 
         // Traffic spikes and DDoS bursts come on top.

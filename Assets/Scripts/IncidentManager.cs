@@ -57,7 +57,8 @@ public class Incident
 /// <summary>
 /// Chaos engine: schedules random incidents (with a warning first), applies and ends their
 /// effects, and keeps the history the after-action report is built from.
-/// Survival: random incidents from wave 2. Sandbox: triggered by the player.
+/// Survival: random incidents from wave 2. Sandbox: triggered by the player, plus random ones as set in
+/// <see cref="SandboxRules"/>.
 /// Campaign: only in levels with <see cref="CampaignLevel.EnableIncidents"/>, at the times listed in
 /// <see cref="CampaignLevel.Incidents"/> (or random, if that list is empty).
 /// Created automatically by <see cref="WaveManager"/>; add it to the scene to tune the values.
@@ -125,7 +126,9 @@ public class IncidentManager : MonoBehaviour
             if (i.Type != IncidentType.DdosBurst) continue;
 
             // A flood with a set strength is made of attacks only: legitimate traffic keeps its normal rate.
-            gen.MaliciousChance += i.Strength > 0f ? (i.Strength - 1f) * gen.TotalWeight : DdosAttackWeight;
+            float attacks = i.Strength > 0f ? (i.Strength - 1f) * gen.TotalWeight : DdosAttackWeight;
+            gen.MaliciousChance += attacks;
+            gen.FloodSurge += attacks;
         }
     }
 
@@ -167,7 +170,12 @@ public class IncidentManager : MonoBehaviour
     private void TickScheduler()
     {
         WaveManager wm = WaveManager.Instance;
-        if (IsManualMode || wm == null || !wm.TrafficEnabled) return;
+        if (wm == null || !wm.TrafficEnabled) return;
+        if (IsManualMode)
+        {
+            TickSandbox(SandboxRules.Current);
+            return;
+        }
 
         CampaignManager cm = CampaignManager.Instance;
         if (cm != null && cm.IsCampaign && cm.CurrentLevel.RequiredIncidents > 0)
@@ -193,6 +201,67 @@ public class IncidentManager : MonoBehaviour
 
         _nextIn = Mathf.Lerp(EarlyInterval, LateInterval, ramp) * Random.Range(0.8f, 1.2f);
         TriggerRandom(wave);
+    }
+
+    // ─── Sandbox ─────────────────────────────────────
+
+    private const int MaxOpenInSandbox = 4;
+
+    private void TickSandbox(SandboxRules rules)
+    {
+        if (rules.IncidentsPerMinute <= 0) return;
+
+        float interval = 60f / rules.IncidentsPerMinute;
+        _nextIn = Mathf.Min(_nextIn, interval * 1.2f) - Time.deltaTime; // a faster setting works right away
+        if (_nextIn > 0f) return;
+
+        if (_open.Count >= MaxOpenInSandbox)
+        {
+            _nextIn = 1f; // busy: look again shortly
+            return;
+        }
+        _nextIn = interval * Random.Range(0.8f, 1.2f);
+
+        // Draw by weight. A type with nothing to break is taken out and the draw repeated.
+        var weights = (int[])rules.IncidentMix.Clone();
+        while (true)
+        {
+            int total = 0;
+            foreach (int w in weights) total += w;
+            if (total <= 0) return;
+
+            int roll = Random.Range(0, total);
+            int pick = 0;
+            while (roll >= weights[pick]) roll -= weights[pick++];
+
+            var type = (IncidentType)pick;
+            if (type == IncidentType.NodeFailure ? TriggerCrash(-1) != null : Trigger(type, WarningSeconds)) return;
+            weights[pick] = 0;
+        }
+    }
+
+    /// <summary>Takes a node offline without warning. Returns null when there is none to break.</summary>
+    private Incident TriggerCrash(int service)
+    {
+        BaseNode node = PickNode(service);
+        if (node == null) return null;
+        node.FailHardware(); // reports itself through OnNodeFailed
+        Incident inc = FindNodeIncident(node);
+        if (inc != null) inc.IsHardwareFault = true;
+        return inc;
+    }
+
+    /// <summary>The counters are about to restart at 0: keeps the losses of open incidents correct.</summary>
+    public void OnStatisticsReset()
+    {
+        foreach (var i in _open)
+        {
+            if (!i.HasStarted) continue;
+            CaptureDamage(i);
+            i.DropBase = -i.Dropped;
+            i.BreachBase = -i.Breaches;
+            i.BlockBase = -i.Blocked;
+        }
     }
 
     // ─── Campaign script ─────────────────────────────
@@ -223,13 +292,9 @@ public class IncidentManager : MonoBehaviour
     {
         if (s.Type != IncidentType.NodeFailure) return Trigger(s.Type, WarningSeconds, s);
 
-        BaseNode node = PickNode(s.Target);
-        if (node == null) return false;
-        node.FailHardware(); // reports itself through OnNodeFailed
-        Incident inc = FindNodeIncident(node);
+        Incident inc = TriggerCrash(s.Target);
         if (inc == null) return false;
         inc.IsScheduled = true;
-        inc.IsHardwareFault = true;
         return true;
     }
 
@@ -266,12 +331,13 @@ public class IncidentManager : MonoBehaviour
             HUDManager.Instance?.ShowAlert("Start the traffic first, then break something", AlertType.Info);
             return;
         }
-        if (Trigger(type, 3f)) return;
+        if (type == IncidentType.NodeFailure ? TriggerCrash(-1) != null : Trigger(type, 3f)) return;
 
         HUDManager.Instance?.ShowAlert(type switch
         {
             IncidentType.CableCut => "No cable available to cut",
             IncidentType.MemoryLeak => "No healthy node available for a memory leak",
+            IncidentType.NodeFailure => "No healthy node available to crash",
             _ => $"A {TitleInSentence(type)} is already under way"
         }, AlertType.Info);
     }
@@ -282,7 +348,7 @@ public class IncidentManager : MonoBehaviour
         var inc = new Incident
         {
             Type = type, WarnedAt = Now, PhaseEndsAt = Now + warning,
-            IsScheduled = script != null, Strength = script != null ? script.Strength : 0f
+            IsScheduled = script != null, Strength = script != null ? script.Strength : GetSandboxStrength(type)
         };
 
         switch (type)
@@ -310,6 +376,16 @@ public class IncidentManager : MonoBehaviour
         Debug.Log($"[INCIDENT] Warning: {GetTitle(type)} ({inc.TargetName}) in {warning:F0}s.");
         return true;
     }
+
+    private static float GetSandboxStrength(IncidentType type)
+    {
+        if (!SandboxRules.Active) return 0f;
+        return type == IncidentType.TrafficSpike ? SandboxRules.Current.SpikeStrength
+             : type == IncidentType.DdosBurst ? SandboxRules.Current.DdosStrength : 0f;
+    }
+
+    private float GetEventSeconds(IncidentType type) =>
+        SandboxRules.Active ? SandboxRules.Current.EventSeconds : type == IncidentType.TrafficSpike ? SpikeSeconds : DdosSeconds;
 
     private static string WarningMessage(Incident inc, float seconds) => inc.Type switch
     {
@@ -467,15 +543,15 @@ public class IncidentManager : MonoBehaviour
                 break;
 
             case IncidentType.TrafficSpike:
-                inc.PhaseEndsAt = Now + SpikeSeconds;
+                inc.PhaseEndsAt = Now + GetEventSeconds(inc.Type);
                 WaveManager.Instance?.ApplyWaveScaling();
-                HUDManager.Instance?.ShowAlert($"TRAFFIC SPIKE: x{GetMultiplier(inc):0.#} requests for {SpikeSeconds:F0}s", AlertType.Danger);
+                HUDManager.Instance?.ShowAlert($"TRAFFIC SPIKE: x{GetMultiplier(inc):0.#} requests for {GetEventSeconds(inc.Type):F0}s", AlertType.Danger);
                 break;
 
             case IncidentType.DdosBurst:
-                inc.PhaseEndsAt = Now + DdosSeconds;
+                inc.PhaseEndsAt = Now + GetEventSeconds(inc.Type);
                 WaveManager.Instance?.ApplyWaveScaling();
-                HUDManager.Instance?.ShowAlert($"DDoS ATTACK: malicious flood for {DdosSeconds:F0}s", AlertType.Danger);
+                HUDManager.Instance?.ShowAlert($"DDoS ATTACK: malicious flood for {GetEventSeconds(inc.Type):F0}s", AlertType.Danger);
                 break;
         }
         Debug.LogWarning($"[INCIDENT] Started: {GetTitle(inc.Type)} ({inc.TargetName}).");
@@ -752,12 +828,12 @@ public class IncidentManager : MonoBehaviour
     {
         if (inc.Beacon == null) return;
         bool cable = inc.Type == IncidentType.CableCut;
-        float bob = Mathf.Sin(Time.unscaledTime * 4f) * 0.08f;
+        float bob = Mathf.Sin(GameSettings.MotionTime * 4f) * 0.08f;
         Transform t = inc.Beacon.transform;
         // Clear of the node's name plate and traffic row
         t.position = GetPosition(inc) + Vector3.up * ((cable ? 0.75f : 2.45f) + bob);
         if (Camera.main != null) t.rotation = Camera.main.transform.rotation;
-        t.localScale = Vector3.one * 0.01f * (1f + 0.12f * Mathf.Sin(Time.unscaledTime * 8f));
+        t.localScale = Vector3.one * 0.01f * (1f + 0.12f * Mathf.Sin(GameSettings.MotionTime * 8f));
         inc.BeaconImage.color = inc.IsBeingFixed ? UIFactory.Accent : inc.IsActive ? UIFactory.Rose : UIFactory.Amber;
     }
 }

@@ -49,9 +49,9 @@ public class VFXManager : MonoBehaviour
     {
         get
         {
-            if (_textMaterial == null && TMP_Settings.defaultFontAsset != null)
+            if (_textMaterial == null && UIFactory.BoldFont != null)
             {
-                _textMaterial = new Material(TMP_Settings.defaultFontAsset.material) { name = "VFX_TextOutline" };
+                _textMaterial = new Material(UIFactory.BoldFont.material) { name = "VFX_TextOutline" };
                 _textMaterial.EnableKeyword("OUTLINE_ON");
                 _textMaterial.SetFloat("_OutlineWidth", 0.18f);
                 _textMaterial.SetColor("_OutlineColor", new Color(0f, 0f, 0f, 0.75f));
@@ -82,7 +82,7 @@ public class VFXManager : MonoBehaviour
     /// </summary>
     public void SpawnParticleBurst(Vector3 position, Color color, int count = 12, float speed = 2f, float size = 0.08f)
     {
-        if (!TryConsumeBurst()) return;
+        if (GameSettings.ReduceMotion || !TryConsumeBurst()) return;
 
         GameObject obj = new GameObject("VFX_Burst");
         obj.transform.position = position;
@@ -134,11 +134,11 @@ public class VFXManager : MonoBehaviour
 
     // ─── Typed event effects ─────────────────────────
 
-    /// <summary>Red burst + "BREACH!" text on security breach.</summary>
-    public void SpawnBreachEffect(Vector3 position)
+    /// <summary>Red burst + text on security breach.</summary>
+    public void SpawnBreachEffect(Vector3 position, string label = "BREACH!")
     {
-        SpawnParticleBurst(position, new Color(0.94f, 0.27f, 0.27f, 1f), 24, 3.5f, 0.10f);
-        SpawnFloatingText(position, "BREACH!", new Color(0.94f, 0.27f, 0.27f));
+        SpawnParticleBurst(position, UIFactory.Rose, 24, 3.5f, 0.10f);
+        SpawnFloatingText(position, label, UIFactory.Rose);
     }
 
     /// <summary>Orange sparks on request drop.</summary>
@@ -151,7 +151,7 @@ public class VFXManager : MonoBehaviour
     /// <summary>Green shield flash when a security node blocks malicious traffic.</summary>
     public void SpawnBlockEffect(Vector3 position, string label = "BLOCKED")
     {
-        SpawnParticleBurst(position, new Color(0.06f, 0.73f, 0.51f, 1f), 10, 2f);
+        SpawnParticleBurst(position, UIFactory.Emerald, 10, 2f);
         if (!string.IsNullOrEmpty(label))
             SpawnFloatingText(position, label, new Color(0.20f, 0.90f, 0.60f), true);
     }
@@ -222,8 +222,10 @@ public class VFXManager : MonoBehaviour
         trt.sizeDelta = Vector2.zero;
 
         TextMeshProUGUI tmp = textObj.GetComponent<TextMeshProUGUI>();
+        // The bold font directly instead of <b>, which would need an extra mesh per text.
+        if (UIFactory.BoldFont != null) tmp.font = UIFactory.BoldFont;
         if (TextMaterial != null) tmp.fontSharedMaterial = TextMaterial;
-        tmp.text = $"<b>{text}</b>";
+        tmp.text = text;
         tmp.color = color;
         tmp.fontSize = 20f;
         tmp.alignment = TextAlignmentOptions.Center;

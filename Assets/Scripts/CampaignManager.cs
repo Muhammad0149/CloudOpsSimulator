@@ -81,7 +81,7 @@ public class CampaignManager : MonoBehaviour
 
         if (CurrentMode == GameMode.Sandbox)
         {
-            NetworkTelemetry.Instance.Budget = 99999f;
+            NetworkTelemetry.Instance.Budget = SandboxRules.Current.HasUnlimitedMoney ? 99999f : SandboxRules.Current.Budget;
             NetworkTelemetry.Instance.Reputation = 100f;
             Debug.Log("[MODE] Configured Sandbox Mode.");
         }
@@ -108,6 +108,7 @@ public class CampaignManager : MonoBehaviour
         CampaignLevel l = CurrentLevel;
         gen.ApplyProfile(l.RequestsPerSecond, l.StaticChance, l.ReadChance, l.WriteChance,
                          l.UploadChance, l.SearchChance, l.MaliciousChance, l.InferenceChance);
+        gen.AttackMix = l.AttackMix;
         return true;
     }
 
@@ -186,7 +187,7 @@ public class CampaignManager : MonoBehaviour
         ActiveLevelIndex = levelIndex;
         CurrentLevel = Levels[levelIndex];
         CurrentMode = GameMode.Campaign;
-        SceneManager.LoadScene(GameSceneName);
+        SceneLoader.Load(GameSceneName, $"Loading level {CurrentLevel.LevelNumber}...");
     }
 
     public void StartNextLevel()
@@ -199,7 +200,7 @@ public class CampaignManager : MonoBehaviour
     {
         Time.timeScale = 1f;
         if (IsCampaign) StartLevel(ActiveLevelIndex);
-        else SceneManager.LoadScene(GameSceneName);
+        else SceneLoader.Load(GameSceneName, $"Loading {CurrentMode}...");
     }
 
     public void StartSurvivalMode()
@@ -207,21 +208,22 @@ public class CampaignManager : MonoBehaviour
         Time.timeScale = 1f;
         CurrentMode = GameMode.Survival;
         CurrentLevel = null;
-        SceneManager.LoadScene(GameSceneName);
+        SceneLoader.Load(GameSceneName, "Loading Survival...");
     }
 
     public void StartSandboxMode()
     {
         Time.timeScale = 1f;
         CurrentMode = GameMode.Sandbox;
+        SandboxRules.Current = new SandboxRules();
         CurrentLevel = null;
-        SceneManager.LoadScene(GameSceneName);
+        SceneLoader.Load(GameSceneName, "Loading Sandbox...");
     }
 
     public void ReturnToMainMenu()
     {
         Time.timeScale = 1f;
-        SceneManager.LoadScene(MenuSceneName);
+        SceneLoader.Load(MenuSceneName, "Loading main menu...");
     }
 
     private static string StarsKey(int levelNumber) => $"Level_{levelNumber}_Stars";

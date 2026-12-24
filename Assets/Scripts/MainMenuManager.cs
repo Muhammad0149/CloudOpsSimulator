@@ -7,7 +7,7 @@ using TMPro;
 /// <summary>
 /// Controls the Main Menu scene UI: mode selection (Campaign, Survival, Sandbox),
 /// the campaign level select (driven by CampaignManager.Levels, with star ratings
-/// and progressive unlocking) and the architecture guide.
+/// and progressive unlocking), the settings and the guide.
 /// The whole menu is rebuilt procedurally when the scene starts, so any UI baked
 /// into the scene file is replaced by the current design.
 /// </summary>
@@ -21,9 +21,13 @@ public class MainMenuManager : MonoBehaviour
     private GameObject _levelSelectModal;
     private GameObject _guideModal;
     private GameObject _savesModal;
+    private GameObject _settingsModal;
+    private SettingsView _settings;
     private TextMeshProUGUI _campaignProgressText;
+    private RectTransform _root;
+    private RectTransform _showcase;
 
-    private static readonly string[] GeneratedRoots = { "MainMenuRoot", "LevelSelectModal", "GuideModal", "SavesModal" };
+    private static readonly string[] GeneratedRoots = { "MainMenuRoot", "LevelSelectModal", "GuideModal", "SavesModal", "SettingsModal" };
 
     private void Start()
     {
@@ -39,19 +43,40 @@ public class MainMenuManager : MonoBehaviour
             return;
         }
 
-        ConfigureScaler(MainCanvas);
+        InterfaceScale.Attach(MainCanvas);
         Rebuild();
+        MenuNavigator.Create(MainCanvas, FrontWindow);
     }
 
     private void Update()
     {
         Keyboard kb = Keyboard.current;
+        FitShowcase();
         if (kb != null && kb.escapeKey.wasPressedThisFrame)
         {
+            if (ConfirmDialog.IsOpen)
+            {
+                ConfirmDialog.Current.Cancel();
+                return;
+            }
+            if (_settings != null && _settings.HandleEscape()) return;
+            ShowSettings(false);
             ShowLevelSelect(false);
             ShowGuide(false);
             CloseSaves();
         }
+    }
+
+    /// <summary>What the keyboard moves through: the window in front, or the menu itself.</summary>
+    private Transform FrontWindow(out string escape)
+    {
+        escape = "cancel";
+        if (ConfirmDialog.IsOpen) return ConfirmDialog.Current.transform;
+        escape = "back";
+        foreach (GameObject modal in new[] { _savesModal, _settingsModal, _guideModal, _levelSelectModal })
+            if (modal != null && modal.activeSelf) return modal.transform;
+        escape = null;
+        return _root;
     }
 
     [ContextMenu("Rebuild UI")]
@@ -71,15 +96,6 @@ public class MainMenuManager : MonoBehaviour
             else DestroyImmediate(existing.gameObject);
         }
         BuildMainMenuUI(MainCanvas);
-    }
-
-    private static void ConfigureScaler(Canvas canvas)
-    {
-        CanvasScaler scaler = canvas.GetComponent<CanvasScaler>();
-        if (scaler == null) scaler = canvas.gameObject.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
     }
 
     private static void EnsureEventSystem()
@@ -119,6 +135,7 @@ public class MainMenuManager : MonoBehaviour
     {
         RectTransform root = UIFactory.CreateRect("MainMenuRoot", canvas.transform);
         UIFactory.Fill(root);
+        _root = root;
 
         // Background + soft accent glows
         Image bg = UIFactory.CreatePanel(root, "MenuBackground", new Color(0.012f, 0.022f, 0.048f, 1f), false, true);
@@ -127,66 +144,56 @@ public class MainMenuManager : MonoBehaviour
         AddGlow(root, new Vector2(0.85f, 0.20f), 1200f, new Color(0.06f, 0.73f, 0.51f, 0.08f));
         AddGlow(root, new Vector2(0.75f, 0.85f), 700f, new Color(0.66f, 0.33f, 0.97f, 0.06f));
 
+        // Right side: a small network with live traffic
+        BuildShowcase(root);
+
         // Left column: title + buttons
         RectTransform column = UIFactory.CreateRect("Column", root);
-        UIFactory.Place(column, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(160f, 0f), new Vector2(640f, 860f));
-
-        TextMeshProUGUI kicker = Text(column, "Kicker", $"<color={UIFactory.HexAccent}><b>DISTRIBUTED SYSTEMS SIMULATOR</b></color>", 16f, TextAlignmentOptions.TopLeft);
-        kicker.characterSpacing = 6f;
-        UIFactory.Place(kicker.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(4f, -40f), new Vector2(0f, 30f));
+        UIFactory.Place(column, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(140f, 0f), new Vector2(700f, 900f));
 
         TextMeshProUGUI title = Text(column, "Title",
-            $"<color=#F1F5F9><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>", 100f, TextAlignmentOptions.TopLeft);
+            $"<color=#F1F5F9><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>", 104f, TextAlignmentOptions.TopLeft);
         title.textWrappingMode = TextWrappingModes.NoWrap;
-        UIFactory.Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -70f), new Vector2(0f, 130f));
+        UIFactory.Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(-4f, 0f), new Vector2(0f, 130f));
         if (TitleText == null) TitleText = title;
 
         TextMeshProUGUI sub = Text(column, "Subtitle",
-            "Design, scale and defend a cloud architecture under live traffic.\nEvery request has a deadline. Every server costs money.",
-            19f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
-        sub.lineSpacing = 10f;
-        UIFactory.Place(sub.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(4f, -210f), new Vector2(0f, 70f));
+            "Build a cloud network, keep it running, keep attackers out.",
+            21f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
+        UIFactory.Place(sub.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(2f, -136f), new Vector2(0f, 34f));
 
-        RectTransform stack = UIFactory.CreateRect("ButtonStack", column);
-        UIFactory.Place(stack, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(4f, -320f), new Vector2(460f, 480f));
-        VerticalLayoutGroup vlg = stack.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.spacing = 12f;
-        vlg.childControlWidth = true;
-        vlg.childControlHeight = true;
-        vlg.childForceExpandWidth = true;
-        vlg.childForceExpandHeight = false;
+        VerticalLayoutGroup vlg = UIFactory.CreateColumn(column, "ButtonStack", 14f);
+        RectTransform stack = (RectTransform)vlg.transform;
+        UIFactory.Place(stack, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -218f), new Vector2(580f, 640f));
 
         CampaignManager cm = CampaignManager.Instance;
         int levelCount = cm != null ? cm.Levels.Count : 0;
         int stars = cm != null ? cm.TotalStars : 0;
 
-        Button campaign = CreateModeButton(stack, "Btn_Campaign", "► CAMPAIGN",
-            "Guided scenarios that teach one cloud pattern at a time.", new Color(0.07f, 0.34f, 0.60f), () => ShowLevelSelect(true), true);
-        _campaignProgressText = Text(campaign.transform, "Progress", $"<color={UIFactory.HexGold}>{stars} / {levelCount * 3}</color>", 15f, TextAlignmentOptions.MidlineRight);
-        UIFactory.Place(_campaignProgressText.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-48f, 0f), new Vector2(120f, 0f));
-        Image starIcon = UIFactory.CreateDot(campaign.transform, "StarIcon", UIFactory.Gold, 20f);
+        Button campaign = CreateModeButton(stack, "Btn_Campaign", "Campaign",
+            "Learn step by step in guided levels.", UIFactory.Accent, 112f, () => ShowLevelSelect(true));
+        _campaignProgressText = Text(campaign.transform, "Progress", $"<color={UIFactory.HexGold}><b>{stars} / {levelCount * 3}</b></color>", 20f, TextAlignmentOptions.MidlineRight);
+        UIFactory.Place(_campaignProgressText.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-60f, 0f), new Vector2(120f, 0f));
+        Image starIcon = UIFactory.CreateDot(campaign.transform, "StarIcon", UIFactory.Gold, 26f);
         starIcon.sprite = UIFactory.StarSprite;
-        UIFactory.Place(starIcon.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-20f, 0f), new Vector2(20f, 20f));
+        UIFactory.Place(starIcon.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-26f, 0f), new Vector2(26f, 26f));
 
-        CreateModeButton(stack, "Btn_Survival", "SURVIVAL",
-            "Escalating waves and random incidents. How long can your network hold?", new Color(0.05f, 0.40f, 0.29f), () => OpenMode(GameMode.Survival), false);
-        CreateModeButton(stack, "Btn_Sandbox", "SANDBOX",
-            "Unlimited budget, no defeat. Build anything, then break it on purpose.", new Color(0.40f, 0.24f, 0.08f), () => OpenMode(GameMode.Sandbox), false);
-        CreateModeButton(stack, "Btn_Guide", "ARCHITECTURE GUIDE",
-            "Controls, request types and which service handles what.", new Color(0.14f, 0.18f, 0.28f), () => ShowGuide(true), false);
+        CreateModeButton(stack, "Btn_Survival", "Survival",
+            "Traffic grows and things break. How long can you last?", UIFactory.Emerald, 100f, () => OpenMode(GameMode.Survival));
+        CreateModeButton(stack, "Btn_Sandbox", "Sandbox",
+            "Set the traffic, attacks and rules yourself. No way to lose.", UIFactory.Amber, 100f, () => OpenMode(GameMode.Sandbox));
 
-        Button quit = UIFactory.CreateButton(stack, "Btn_Quit", "QUIT", new Color(0.30f, 0.08f, 0.12f), QuitGame, 15f);
-        quit.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
-
-        // Right side: request type legend card
-        BuildFeatureCard(root);
+        RectTransform row = UIFactory.CreateRow(stack, "SmallButtons", 64f, 14f);
+        Color small = new Color(0.10f, 0.14f, 0.24f);
+        UIFactory.EqualColumn(UIFactory.CreateButton(row, "Btn_Guide", "GUIDE", small, () => ShowGuide(true), 18f));
+        UIFactory.EqualColumn(UIFactory.CreateButton(row, "Btn_Settings", "SETTINGS", small, () => ShowSettings(true), 18f));
+        UIFactory.EqualColumn(UIFactory.CreateButton(row, "Btn_Quit", "QUIT", new Color(0.24f, 0.09f, 0.13f), AskQuit, 18f));
 
         TextMeshProUGUI footer = Text(root, "Footer",
-            $"<color={UIFactory.HexDim}>CloudOps Simulator  ·  Final Year Project  ·  Esc closes dialogs</color>", 13f, TextAlignmentOptions.BottomLeft);
-        UIFactory.Place(footer.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(164f, 24f), new Vector2(-200f, 24f));
+            $"<color={UIFactory.HexDim}>CloudOps Simulator  ·  Final Year Project</color>", 15f, TextAlignmentOptions.BottomLeft);
+        UIFactory.Place(footer.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(142f, 24f), new Vector2(-200f, 24f));
 
         BuildLevelSelectModal(canvas);
-        BuildGuideModal(canvas);
     }
 
     private static void AddGlow(Transform parent, Vector2 anchor, float size, Color color)
@@ -196,46 +203,51 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.Place(g.rectTransform, anchor, anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size, size));
     }
 
-    private Button CreateModeButton(Transform parent, string objName, string title, string description, Color color,
-                                    UnityEngine.Events.UnityAction action, bool primary)
+    /// <summary>Dark button with a coloured edge, a large title and one line of explanation.</summary>
+    private Button CreateModeButton(Transform parent, string objName, string title, string description, Color accent,
+                                    float height, UnityEngine.Events.UnityAction action)
     {
-        Button btn = UIFactory.CreateButton(parent, objName, "", color, action, 15f);
-        btn.gameObject.AddComponent<LayoutElement>().preferredHeight = primary ? 84f : 74f;
+        Button btn = UIFactory.CreateButton(parent, objName, "", Color.Lerp(new Color(0.05f, 0.075f, 0.135f), accent, 0.14f), action, 28f);
+        btn.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+
+        Image edge = UIFactory.CreatePanel(btn.transform, "Edge", accent, true, false);
+        edge.sprite = UIFactory.RoundedSmallSprite;
+        UIFactory.Place(edge.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(6f, -28f));
 
         TextMeshProUGUI label = UIFactory.GetLabel(btn);
         label.alignment = TextAlignmentOptions.MidlineLeft;
-        label.textWrappingMode = TextWrappingModes.Normal;
-        label.fontSize = primary ? 24f : 20f;
-        label.lineSpacing = 4f;
-        label.text = $"<b>{title}</b>\n<size=60%><color=#CBD5E1>{description}</color></size>";
-        UIFactory.Fill(label.rectTransform, 22f, 0f, 150f, 0f);
+        label.lineSpacing = 6f;
+        label.text = $"<b>{title}</b>\n<size=17><color=#CBD5E1>{description}</color></size>";
+        UIFactory.Fill(label.rectTransform, 34f, 0f, 16f, 0f);
         return btn;
     }
 
-    private void BuildFeatureCard(Transform root)
+    /// <summary>A running example network with the request types underneath.</summary>
+    private void BuildShowcase(Transform root)
     {
-        Image card = UIFactory.CreatePanel(root, "FeatureCard", new Color(0.03f, 0.05f, 0.10f, 0.85f));
-        UIFactory.AddOutline(card, new Color(0.16f, 0.24f, 0.38f, 0.8f));
-        UIFactory.Place(card.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-160f, -10f), new Vector2(560f, 10f));
-        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
-        v.padding = new RectOffset(28, 28, 24, 26);
-        v.spacing = 12f;
-        v.childControlWidth = true;
-        v.childControlHeight = true;
-        v.childForceExpandHeight = false;
-        card.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-        Text(card.transform, "Header", $"<color={UIFactory.HexAccent}><b>THE TRAFFIC YOU'LL SERVE</b></color>", 16f, TextAlignmentOptions.TopLeft);
+        RectTransform area = UIFactory.CreateRect("Showcase", root);
+        _showcase = area;
+        UIFactory.Place(area, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-90f, 10f), new Vector2(980f, 640f));
+        NetworkDiagram diagram = NetworkDiagram.Create(area, ServiceCatalog.TitleScreen, new Vector2(980f, 480f), 1.12f, 16);
+        ((RectTransform)diagram.transform).anchoredPosition = new Vector2(0f, 60f);
 
         var sb = new System.Text.StringBuilder();
         foreach (RequestType t in RequestTypeInfo.All)
-        {
-            string reward = t == RequestType.Malicious ? $"<color={UIFactory.HexBad}>block it</color>" : $"<color={UIFactory.HexGold}>${RequestTypeInfo.GetReward(t):0.00}</color>";
-            sb.Append($"{RequestTypeInfo.GetTag(t)}  <b>{t}</b>  {reward}\n<size=85%><color={UIFactory.HexMuted}>     {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
-        }
-        TextMeshProUGUI list = Text(card.transform, "Types", sb.ToString().TrimEnd(), 17f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary);
-        list.lineSpacing = 6f;
+            sb.Append($"{RequestTypeInfo.GetTag(t)} {(t == RequestType.Malicious ? "Attack" : t.ToString())}     ");
+        TextMeshProUGUI legend = Text(area, "Legend", sb.ToString().TrimEnd(), 17f, TextAlignmentOptions.Center, UIFactory.TextMuted);
+        UIFactory.Place(legend.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 20f), new Vector2(0f, 30f));
     }
+
+    /// <summary>Shrinks the example network when the buttons on the left leave less room for it.</summary>
+    private void FitShowcase()
+    {
+        if (_showcase == null) return;
+        float free = ((RectTransform)MainCanvas.transform).rect.width - 860f; // buttons, margins and a gap
+        _showcase.localScale = Vector3.one * Mathf.Clamp(free / _showcase.rect.width, 0.6f, 1f);
+    }
+
+    private void AskQuit() => ConfirmDialog.Show(this, "Quit the game?",
+        "Your stars, saved games and settings are already stored.", "QUIT", QuitGame, "STAY");
 
     private static void QuitGame()
     {
@@ -254,7 +266,7 @@ public class MainMenuManager : MonoBehaviour
         UIFactory.Fill(backdrop.rectTransform);
         modal = backdrop.gameObject;
 
-        Image card = UIFactory.CreatePanel(backdrop.transform, "Card", UIFactory.Panel);
+        Image card = UIFactory.CreatePanel(backdrop.transform, "Card", new Color(UIFactory.Panel.r, UIFactory.Panel.g, UIFactory.Panel.b, 1f));
         UIFactory.AddOutline(card, new Color(0.22f, 0.74f, 0.97f, 0.5f), 1.5f);
         UIFactory.Place(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(width, 100f));
         VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
@@ -370,7 +382,7 @@ public class MainMenuManager : MonoBehaviour
         }
 
         string label = !unlocked ? "LOCKED" : stars > 0 ? "REPLAY" : "PLAY ►";
-        Color color = !unlocked ? new Color(0.12f, 0.14f, 0.20f) : stars > 0 ? new Color(0.08f, 0.26f, 0.45f) : new Color(0.05f, 0.45f, 0.30f);
+        Color color = !unlocked ? new Color(0.12f, 0.14f, 0.20f) : stars > 0 ? new Color(0.08f, 0.26f, 0.45f) : UIFactory.ButtonPrimary;
         Button play = UIFactory.CreateButton(card.transform, "PlayBtn", label, color, () =>
         {
             ShowLevelSelect(false);
@@ -406,7 +418,20 @@ public class MainMenuManager : MonoBehaviour
         h.childForceExpandWidth = true;
         h.childForceExpandHeight = true;
         UIFactory.CreateButton(row, "Back", "BACK", new Color(0.16f, 0.20f, 0.30f), CloseSaves, 15f);
-        UIFactory.CreateButton(row, "New", "NEW GAME ►", new Color(0.05f, 0.45f, 0.30f), () => StartNewGame(mode), 16f);
+        UIFactory.CreateButton(row, "New", "NEW GAME ►", UIFactory.ButtonPrimary, () => AskNewGame(mode), 16f);
+    }
+
+    private void AskNewGame(GameMode mode)
+    {
+        SaveGame autosave = SaveSystem.Read(mode, SaveSystem.AutoSlot, out _);
+        if (autosave == null)
+        {
+            StartNewGame(mode); // nothing can be lost
+            return;
+        }
+        ConfirmDialog.Show(this, "Start a new game?",
+            $"It will replace the autosave:\n<color={UIFactory.HexText}>{SaveSystem.Describe(autosave)}</color>\nGames in slots 1 to {SaveSystem.ManualSlots} are kept.",
+            "NEW GAME", () => StartNewGame(mode));
     }
 
     private static void StartNewGame(GameMode mode)
@@ -421,62 +446,7 @@ public class MainMenuManager : MonoBehaviour
         _savesModal = null;
     }
 
-    // ─── Guide ───────────────────────────────────────
-
-    private void BuildGuideModal(Canvas canvas)
-    {
-        RectTransform card = CreateModalCard(canvas, "GuideModal", 1100f, out _guideModal);
-
-        Text(card, "Header", "<b>ARCHITECTURE GUIDE</b>", 30f);
-
-        RectTransform cols = UIFactory.CreateRect("Columns", card);
-        HorizontalLayoutGroup h = cols.gameObject.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 40f;
-        h.childControlWidth = true;
-        h.childControlHeight = true;
-        h.childForceExpandWidth = true;
-        h.childForceExpandHeight = false;
-
-        string a = UIFactory.HexAccent, m = UIFactory.HexMuted;
-        string controls =
-            $"<color={a}><b>CONTROLS</b></color>\n" +
-            $"<color={m}>WASD / arrows</color>  pan camera (Shift = faster)\n" +
-            $"<color={m}>Mouse wheel</color>  zoom   <color={m}>F</color>  frame all nodes\n" +
-            $"<color={m}>1–0, Y–K or the dock</color>  arm a service\n" +
-            $"<color={m}>Left-click grid</color>  place it (Shift keeps it armed)\n" +
-            $"<color={m}>Click node, then node</color>  wire a connection\n" +
-            $"<color={m}>Drag node → node</color>  wire a connection\n" +
-            $"<color={m}>Right-click node</color>  upgrade / unwire / sell\n" +
-            $"<color={m}>Ctrl+Z</color>  undo   <color={m}>Del</color>  sell selected\n" +
-            $"<color={m}>Space</color>  pause   <color={m}>+ / −</color>  speed   <color={m}>H</color>  help\n\n" +
-            $"<color={a}><b>RULES OF THUMB</b></color>\n" +
-            $"• Put a Firewall or Identity Provider between the internet and your servers.\n" +
-            $"• Compute does not store data — wire it to a Database or Storage.\n" +
-            $"• Caches and CDNs answer most requests instantly and cheaply.\n" +
-            $"• Queues absorb bursts; Dead-Letter Queues rescue requests that would be dropped.";
-
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"<color={a}><b>REQUEST TYPES</b></color>\n");
-        foreach (RequestType t in RequestTypeInfo.All)
-        {
-            sb.Append($"{RequestTypeInfo.GetTag(t)} <b>{t}</b>  <color={UIFactory.HexDim}>{RequestTypeInfo.GetDeadline(t):0}s SLO</color>\n");
-            sb.Append($"<size=88%><color={m}>    {RequestTypeInfo.GetDestinationHint(t)}</color></size>\n");
-        }
-
-        TextMeshProUGUI left = Text(cols, "Controls", controls, 15f, TextAlignmentOptions.TopLeft);
-        left.lineSpacing = 10f;
-        TextMeshProUGUI right = Text(cols, "Types", sb.ToString().TrimEnd(), 15f, TextAlignmentOptions.TopLeft);
-        right.lineSpacing = 8f;
-        UIFactory.EqualColumn(left);
-        UIFactory.EqualColumn(right);
-
-        RectTransform row = UIFactory.CreateRect("Buttons", card);
-        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
-        Button close = UIFactory.CreateButton(row, "CloseBtn", "CLOSE", new Color(0.16f, 0.20f, 0.30f), () => ShowGuide(false), 15f);
-        UIFactory.Place((RectTransform)close.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(220f, 44f));
-
-        _guideModal.SetActive(false);
-    }
+    // ─── Guide & Settings ────────────────────────────
 
     public void ShowLevelSelect(bool show)
     {
@@ -487,8 +457,18 @@ public class MainMenuManager : MonoBehaviour
 
     public void ShowGuide(bool show)
     {
-        if (_guideModal == null) return;
-        _guideModal.SetActive(show);
-        if (show) _guideModal.transform.SetAsLastSibling();
+        if (_guideModal != null) Destroy(_guideModal);
+        _guideModal = null;
+        if (!show) return;
+        GuideView.Create(CreateModalCard(MainCanvas, "GuideModal", 1280f, out _guideModal), () => ShowGuide(false));
+    }
+
+    public void ShowSettings(bool show)
+    {
+        if (_settingsModal != null) Destroy(_settingsModal);
+        _settingsModal = null;
+        _settings = null;
+        if (!show) return;
+        _settings = SettingsView.Create(CreateModalCard(MainCanvas, "SettingsModal", 1120f, out _settingsModal), () => ShowSettings(false));
     }
 }

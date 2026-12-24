@@ -113,6 +113,27 @@ public static class IncidentReport
 
     // ─── Findings ────────────────────────────────────
 
+    /// <summary>Names the attack type that got in most often and what is missing against it.</summary>
+    private static void AddAttackFinding(List<(float weight, string text)> findings, bool floodsCovered)
+    {
+        if (NetworkTelemetry.Instance == null) return;
+        int[] breached = NetworkTelemetry.Instance.AttacksBreached;
+        int worst = -1;
+        for (int i = 0; i < breached.Length; i++)
+        {
+            if (floodsCovered && i == (int)AttackType.Flood) continue; // the DDoS finding has them
+            if (breached[i] >= 2 && (worst < 0 || breached[i] > breached[worst])) worst = i;
+        }
+        if (worst < 0) return;
+
+        var type = (AttackType)worst;
+        bool wantsFirewall = type != AttackType.Passwords, wantsIdentity = type == AttackType.Passwords || type == AttackType.Malware;
+        string fix = wantsFirewall && !HasNode<FirewallNode>() ? "Add a Firewall."
+                   : wantsIdentity && !HasNode<AuthNode>() ? "Add an Identity Provider: a Firewall alone misses too many of them."
+                   : "Make sure every path from the internet passes both the Firewall and the Identity Provider.";
+        findings.Add((14f + breached[worst] * 4f, $"<b>{AttackTypeInfo.GetName(type)}</b> got in {breached[worst]} times. {fix}"));
+    }
+
     /// <summary>Up to four concrete design changes, worst problem first.</summary>
     public static string BuildFindings(IncidentManager im)
     {
@@ -145,6 +166,7 @@ public static class IncidentReport
             findings.Add((18f + ddosBreaches * 5f, HasNode<AuthNode>()
                 ? $"{ddosBreaches} attacks got through during DDoS bursts. Make sure every path from the internet passes both the Firewall and the Identity Provider."
                 : $"{ddosBreaches} attacks got through during DDoS bursts. Add an Identity Provider behind the Firewall as a second check."));
+        AddAttackFinding(findings, ddosBreaches > 0);
         if (spikeDrops > 5)
             findings.Add((10f + spikeDrops, HasNode<MessageQueueNode>()
                 ? $"{spikeDrops} requests were dropped during traffic spikes. Upgrade the node whose bar turned red, or add workers behind your Message Queue so it drains faster."

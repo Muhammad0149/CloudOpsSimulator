@@ -49,8 +49,6 @@ public class TutorialManager : MonoBehaviour
     private const float SnapRadius = 3f;
     private const float MatchRadius = 0.75f;
 
-    private const string HotkeyChars = "1234567890YUIOPJK";
-
     private static readonly Color Gold = new Color(0.98f, 0.80f, 0.08f, 1f);
 
     // ─── UI ──────────────────────────────────────────
@@ -128,7 +126,7 @@ public class TutorialManager : MonoBehaviour
                 s.Add(Place(5, st, "Storage (like Amazon S3) is where files live. It completes <b>Static</b> and <b>Upload</b> requests — the two kinds of traffic in this level."));
                 s.Add(Wire(cpu, st, 2, 5, "Compute can't store files itself, so connect it to Storage."));
                 s.Add(Info("Reading the network",
-                    "Every request type has its own shape and colour: <color=#4ADE80>● Static</color> and <color=#FACC15>▲ Upload</color> here. The legend top-right lists them all.\n\nThe symbols under each node show what is flowing through it, and the bar shows how full its queue is. Cables turn <color=#F59E0B>amber</color> and <color=#EF4444>red</color> when the node they feed is overloaded."));
+                    $"Every request type has its own shape and colour: {RequestTypeInfo.GetTag(RequestType.Static)} Static and {RequestTypeInfo.GetTag(RequestType.Upload)} Upload here. The legend top-right lists them all.\n\nThe symbols under each node show what is flowing through it, and the bar shows how full its queue is. Cables turn <color={UIFactory.HexWarn}>yellow</color> and then <color={UIFactory.HexBad}>red</color> when the node they feed is overloaded."));
                 s.Add(StartTraffic());
                 s.Add(WaitServed(8, "Requests are flowing!", "Each request your Storage completes earns money. Watch the budget in the top bar while <b>8 requests</b> are served."));
                 s.Add(Place(2, cpu2, "One server is a single point of failure. Add a second Compute server for redundancy."));
@@ -136,7 +134,7 @@ public class TutorialManager : MonoBehaviour
                 s.Add(Wire(cpu2, st, 2, 5, "The new server also needs somewhere to store files."));
                 s.Add(Select("Inspect a node", "<b>Click any node</b> to open its inspector: live queue, throughput, upkeep and stats. You can upgrade or sell it from there (or right-click a node)."));
                 s.Add(Finish("You're ready!",
-                    "That's a complete, redundant architecture. Serve <b>30 requests</b> with at least <b>80% goodput</b> to finish the mission.\n\nTip: press <b>H</b> any time for help, <b>Space</b> to pause."));
+                    "That's a complete, redundant architecture. Serve <b>30 requests</b> with at least <b>80% goodput</b> to finish the mission.\n\nTip: press <b>[[Help]]</b> any time for the guide, <b>[[Pause]]</b> to pause."));
                 break;
             }
             case 2:
@@ -163,11 +161,11 @@ public class TutorialManager : MonoBehaviour
             {
                 Vector3 gen = Cell(-9, 9), fw = Cell(-6, 6), idp = Cell(-3, 3), lb = Cell(0, 0), cpu = Cell(3, -3), cache = Cell(6, -6), db = Cell(9, -9);
                 s.Add(Info("Under attack",
-                    "Some requests are <color=#F23838>× malicious</color> (spinning red crosses). If one reaches a server, it's a <b>breach</b>: -$25 and a big reputation hit.\n\nAttacks must be stopped at the edge, before anything else."));
+                    "Some requests are attacks, always in <color=#F23838>red</color>:\n<color=#F23838>×</color> bot floods, <color=#F23838>▼</color> injection and <color=#F23838>□</color> password guessing.\n\nIf one reaches a server, it's a <b>breach</b>: it costs money and reputation. Stop them at the edge, before anything else."));
                 s.Add(Place(0, gen, "Your users — and the attackers hiding among them."));
-                s.Add(Place(3, fw, "A Firewall blocks about <b>85%</b> of attacks and lets clean traffic through. Always put security first in the chain."));
+                s.Add(Place(3, fw, "A Firewall blocks nearly all <b>floods</b> and <b>injection</b> and lets clean traffic through. Always put security first in the chain."));
                 s.Add(Wire(gen, fw, 0, 3, "All public traffic must pass through the Firewall."));
-                s.Add(Place(11, idp, "A few attacks still slip past the Firewall — enough to lose this level. An Identity Provider rejects about <b>90%</b> of what is left."));
+                s.Add(Place(11, idp, "The Firewall misses most <b>password guessing</b>: to it, those look like normal logins. An Identity Provider checks who is asking and stops them."));
                 s.Add(Wire(fw, idp, 3, 11, "Two checks in a row: Firewall first, then identity."));
                 s.Add(Place(1, lb, "Behind both checks, a Load Balancer distributes the clean traffic."));
                 s.Add(Wire(idp, lb, 11, 1, "Forward the verified traffic."));
@@ -180,7 +178,7 @@ public class TutorialManager : MonoBehaviour
                 s.Add(StartTraffic());
                 s.Add(WaitBlocked(5, "Shields up", "Watch the Firewall flash <b>BLOCKED</b>. Block <b>5 attacks</b>."));
                 s.Add(Finish("Defence in depth",
-                    "Block <b>15 attacks</b> with at most <b>2 breaches</b>. Two layers of security are far stronger than one: if the Firewall misses an attack, the Identity Provider usually catches it."));
+                    "Block <b>15 attacks</b> with at most <b>2 breaches</b>. Each layer stops what the other one misses. The list at the top right shows what was blocked and what got in."));
                 break;
             }
             case 4:
@@ -206,9 +204,9 @@ public class TutorialManager : MonoBehaviour
                 s.Add(WaitIncidents(1, "A cable is failing",
                     "Soon a warning appears in the <b>INCIDENTS</b> list (left), with a <b>!</b> badge on the cable. Press <b>SPLICE</b> to fix it. If you act before it breaks, nothing is lost.\n\nMeanwhile the traffic takes your second route."));
                 s.Add(WaitIncidents(2, "A server is about to die",
-                    "Hardware failures give no warning. When it happens, press <b>REPAIR</b>, or select the server and press <b>R</b>.\n\nWatch the other server take over."));
+                    "Hardware failures give no warning. When it happens, press <b>REPAIR</b>, or select the server and press <b>[[Repair]]</b>.\n\nWatch the other server take over."));
                 s.Add(Finish("Find the last weak spot",
-                    "The <b>Database</b> still has no backup, and more failures are coming. You have the budget for a second one: place it and connect <b>both</b> servers to it.\n\nPress <b>L</b> for the incident report. It names every single point of failure."));
+                    "The <b>Database</b> still has no backup, and more failures are coming. You have the budget for a second one: place it and connect <b>both</b> servers to it.\n\nPress <b>[[Report]]</b> for the incident report. It names every single point of failure."));
                 break;
             }
             case 5:
@@ -247,9 +245,9 @@ public class TutorialManager : MonoBehaviour
                 s.Add(Place(0, gen, "Your users, and the botnet."));
                 s.Add(Place(12, api, "An API Gateway accepts at most <b>12 requests per second</b>. The rest gets a polite <b>429</b> (try again later), which costs far less reputation than an error."));
                 s.Add(Wire(gen, api, 0, 12, "The rate limit comes first."));
-                s.Add(Place(3, fw, "The Firewall blocks 85% of the attacks that are left."));
+                s.Add(Place(3, fw, "The Firewall blocks nearly all of the flood that is left."));
                 s.Add(Wire(api, fw, 12, 3, "Gateway → Firewall."));
-                s.Add(Place(11, idp, "The Identity Provider rejects 90% of what the Firewall misses."));
+                s.Add(Place(11, idp, "The Identity Provider stops password guessing, and most of what the Firewall misses."));
                 s.Add(Wire(fw, idp, 3, 11, "Firewall → Identity Provider."));
                 s.Add(Place(1, lb, "Only clean traffic gets this far."));
                 s.Add(Wire(idp, lb, 11, 1, "Identity Provider → Load Balancer."));
@@ -298,7 +296,7 @@ public class TutorialManager : MonoBehaviour
             NodeIndex = index,
             Position = pos,
             Title = $"Place a {name}",
-            Body = $"{why}\n\nPress <b>{HotkeyChars[index]}</b> or click the highlighted <b>{name}</b> slot in the dock, then click the <color=#FACC15>glowing marker</color>."
+            Body = $"{why}\n\nPress <b>[[{GameKeys.Build(index)}]]</b> or click the highlighted <b>{name}</b> slot in the dock, then click the <color=#FACC15>glowing marker</color>."
         };
     }
 
@@ -325,10 +323,17 @@ public class TutorialManager : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+        GameKeys.Changed += RefreshKeyHints;
+    }
+
+    private void RefreshKeyHints()
+    {
+        if (_cardBody != null && CurrentStep != null) _cardBody.text = GameKeys.Format(CurrentStep.Body);
     }
 
     private void OnDestroy()
     {
+        GameKeys.Changed -= RefreshKeyHints;
         if (Instance == this) Instance = null;
         if (_marker != null) Destroy(_marker);
         if (_wireGuide != null) Destroy(_wireGuide);
@@ -351,7 +356,7 @@ public class TutorialManager : MonoBehaviour
         }
         else
         {
-            HUDManager.Instance?.ShowAlert("Tutorial skipped. Press H for help at any time.", AlertType.Info);
+            HUDManager.Instance?.ShowAlert($"Tutorial skipped. Press {GameKeys.Label(GameAction.Help)} for the guide at any time.", AlertType.Info);
         }
         Debug.Log($"[TUTORIAL] Ended (completed: {completed}).");
         Destroy(gameObject);
@@ -386,7 +391,7 @@ public class TutorialManager : MonoBehaviour
 
         // Enter confirms information steps.
         TutorialStep cur = CurrentStep;
-        if (!hidden && cur != null && (cur.Kind == TutorialStepKind.Info || cur.Kind == TutorialStepKind.Finish) &&
+        if (!hidden && MenuNavigator.LastPressFrame != Time.frameCount && cur != null && (cur.Kind == TutorialStepKind.Info || cur.Kind == TutorialStepKind.Finish) &&
             Keyboard.current != null && (Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame))
         {
             AcknowledgeCurrentStep();
@@ -478,7 +483,7 @@ public class TutorialManager : MonoBehaviour
         _cardHeader.text = $"<color={UIFactory.HexGold}><b>GUIDED TUTORIAL</b></color>  <color={UIFactory.HexDim}>STEP {number} / {_steps.Count}</color>";
         _progressFill.rectTransform.anchorMax = new Vector2((float)CurrentIndex / Mathf.Max(1, _steps.Count - 1), 1f);
         _cardTitle.text = $"<b>{s.Title}</b>";
-        _cardBody.text = s.Body;
+        _cardBody.text = GameKeys.Format(s.Body);
 
         bool needsButton = s.Kind == TutorialStepKind.Info || s.Kind == TutorialStepKind.Finish;
         _nextBtn.gameObject.SetActive(needsButton);
@@ -622,7 +627,7 @@ public class TutorialManager : MonoBehaviour
         if (s.Kind == TutorialStepKind.Place)
         {
             if (index == s.NodeIndex) return true;
-            reason = $"Tutorial: place a {ServiceName(s.NodeIndex)} next (key {HotkeyChars[s.NodeIndex]}).";
+            reason = $"Tutorial: place a {ServiceName(s.NodeIndex)} next (key {GameKeys.Label(GameKeys.Build(s.NodeIndex))}).";
             return false;
         }
         reason = "Tutorial: finish the current step first (see the card bottom-left).";
@@ -700,7 +705,7 @@ public class TutorialManager : MonoBehaviour
         v.childForceExpandHeight = false;
         card.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-        _cardHeader = UIFactory.CreateText(card.transform, "Header", "", 12.5f, TextAlignmentOptions.MidlineLeft);
+        _cardHeader = UIFactory.CreateText(card.transform, "Header", "", 13.5f, TextAlignmentOptions.MidlineLeft);
 
         Image barBg = UIFactory.CreatePanel(card.transform, "Progress", UIFactory.PanelInset, true, false);
         barBg.sprite = UIFactory.RoundedSmallSprite;
@@ -714,9 +719,9 @@ public class TutorialManager : MonoBehaviour
         f.offsetMax = Vector2.zero;
 
         _cardTitle = UIFactory.CreateText(card.transform, "Title", "", 20f, TextAlignmentOptions.TopLeft);
-        _cardBody = UIFactory.CreateText(card.transform, "Body", "", 14.5f, TextAlignmentOptions.TopLeft, new Color(0.80f, 0.85f, 0.92f));
+        _cardBody = UIFactory.CreateText(card.transform, "Body", "", 16f, TextAlignmentOptions.TopLeft, new Color(0.80f, 0.85f, 0.92f));
         _cardBody.lineSpacing = 6f;
-        _cardStatus = UIFactory.CreateText(card.transform, "Status", "", 13.5f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary);
+        _cardStatus = UIFactory.CreateText(card.transform, "Status", "", 14.5f, TextAlignmentOptions.TopLeft, UIFactory.TextPrimary);
 
         RectTransform row = UIFactory.CreateRect("Buttons", card.transform);
         row.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
@@ -730,7 +735,7 @@ public class TutorialManager : MonoBehaviour
 
         Button skip = UIFactory.CreateButton(row, "Skip", "SKIP TUTORIAL", new Color(0.14f, 0.17f, 0.26f, 1f), () => End(false), 12f);
         skip.gameObject.AddComponent<LayoutElement>().preferredWidth = 140f;
-        _nextBtn = UIFactory.CreateButton(row, "Next", "NEXT ►", new Color(0.55f, 0.42f, 0.02f, 1f), AcknowledgeCurrentStep, 13f);
+        _nextBtn = UIFactory.CreateButton(row, "Next", "NEXT ►", UIFactory.ButtonTutorial, AcknowledgeCurrentStep, 13f);
         _nextBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
         // Pulsing frame + bouncing arrow for HUD elements
@@ -757,7 +762,7 @@ public class TutorialManager : MonoBehaviour
         Vector3 center = _highlightTarget.TransformPoint(_highlightTarget.rect.center);
         Vector2 size = _highlightTarget.rect.size * (_highlightTarget.lossyScale.x / scale);
 
-        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 6f);
+        float pulse = 0.5f + 0.5f * Mathf.Sin(GameSettings.MotionTime * 6f);
         RectTransform hl = _uiHighlight.rectTransform;
         hl.anchorMin = hl.anchorMax = hl.pivot = new Vector2(0.5f, 0.5f);
         hl.position = center;
@@ -767,7 +772,7 @@ public class TutorialManager : MonoBehaviour
 
         // Arrow points at the element from the side with more room.
         bool targetInLowerHalf = center.y < Screen.height * 0.5f;
-        float bob = Mathf.Sin(Time.unscaledTime * 5f) * 6f;
+        float bob = Mathf.Sin(GameSettings.MotionTime * 5f) * 6f;
         RectTransform ar = _uiArrow.rectTransform;
         ar.anchorMin = ar.anchorMax = ar.pivot = new Vector2(0.5f, 0.5f);
         float offset = (size.y * 0.5f + 30f + bob) * scale;
@@ -911,7 +916,7 @@ public class TutorialManager : MonoBehaviour
             if (_marker.activeSelf != show) _marker.SetActive(show);
             if (show)
             {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(time * 4f);
+                float pulse = 0.5f + 0.5f * Mathf.Sin(GameSettings.MotionTime * 4f);
                 _markerRing.transform.localScale = Vector3.one * (1f + pulse * 0.15f);
                 _markerRing.startColor = _markerRing.endColor = new Color(Gold.r, Gold.g, Gold.b, 0.55f + 0.45f * pulse);
                 _markerDisc.color = new Color(Gold.r, Gold.g, Gold.b, 0.25f + 0.3f * pulse);
@@ -927,7 +932,7 @@ public class TutorialManager : MonoBehaviour
             {
                 for (int i = 0; i < _wireLine.positionCount; i++)
                     _wireLine.SetPosition(i, WirePoint(i / (float)(_wireLine.positionCount - 1)));
-                float a = 0.35f + 0.25f * Mathf.Sin(time * 4f);
+                float a = 0.35f + 0.25f * Mathf.Sin(GameSettings.MotionTime * 4f);
                 _wireLine.startColor = _wireLine.endColor = new Color(Gold.r, Gold.g, Gold.b, a);
                 for (int i = 0; i < _wireDots.Length; i++)
                 {

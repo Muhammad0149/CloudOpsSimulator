@@ -1,8 +1,9 @@
 using UnityEngine;
 
 /// <summary>
-/// Perimeter firewall. Inspects every payload on arrival and absorbs malicious
-/// traffic with <see cref="DetectionChance"/> before it can reach internal services.
+/// Perimeter firewall. Inspects every payload on arrival and absorbs malicious traffic before it
+/// can reach internal services. Strong against floods and injection, weak against password guessing
+/// (see <see cref="AttackTypeInfo"/>).
 /// </summary>
 public class FirewallNode : BaseNode
 {
@@ -13,11 +14,7 @@ public class FirewallNode : BaseNode
     protected override float DefaultBaseUpkeep => 10f;
 
     public override NodeCategory Category => NodeCategory.Security;
-    public override string Description => "Filters attacks at the edge (85% detection). Forwards clean traffic downstream.";
-
-    [Header("Firewall Settings")]
-    [Range(0f, 1f)]
-    public float DetectionChance = 0.85f; // Chance a malicious request is caught here
+    public override string Description => $"First check at the edge. {AttackTypeInfo.DescribeStops(AttackTypeInfo.FirewallStops)}";
 
     protected override void Awake()
     {
@@ -28,7 +25,7 @@ public class FirewallNode : BaseNode
 
     public override bool ReceiveRequest(NetworkRequest req)
     {
-        if (req.Type == RequestType.Malicious && Random.value < DetectionChance)
+        if (req.Type == RequestType.Malicious && Random.value < AttackTypeInfo.FirewallStops(req.Attack))
         {
             BlockRequest(req, "BLOCKED");
             return true; // Absorbed here — never queued, never forwarded further

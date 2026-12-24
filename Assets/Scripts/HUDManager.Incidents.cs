@@ -70,8 +70,9 @@ public partial class HUDManager
         h.childControlHeight = true;
         h.childForceExpandWidth = true;
         h.childForceExpandHeight = true;
-        AddChaosButton(chaos, "CUT CABLE", IncidentType.CableCut);
+        AddChaosButton(chaos, "CUT", IncidentType.CableCut);
         AddChaosButton(chaos, "LEAK", IncidentType.MemoryLeak);
+        AddChaosButton(chaos, "CRASH", IncidentType.NodeFailure);
         AddChaosButton(chaos, "SPIKE", IncidentType.TrafficSpike);
         AddChaosButton(chaos, "DDoS", IncidentType.DdosBurst);
         _chaosRow = chaos.gameObject;
@@ -109,7 +110,7 @@ public partial class HUDManager
         row.Text.lineSpacing = -4f;
         UIFactory.Fill(row.Text.rectTransform, 15f, 2f, 104f, 2f);
 
-        row.FixButton = UIFactory.CreateButton(bg.transform, "Fix", "FIX", new Color(0.05f, 0.42f, 0.28f, 1f),
+        row.FixButton = UIFactory.CreateButton(bg.transform, "Fix", "FIX", UIFactory.ButtonPrimary,
             () => IncidentManager.Instance?.TryFix(row.Incident), 12f);
         UIFactory.Place((RectTransform)row.FixButton.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-6f, 0f), new Vector2(92f, 30f));
 
@@ -170,10 +171,13 @@ public partial class HUDManager
 
         if (_chaosRow.activeSelf != im.IsManualMode) _chaosRow.SetActive(im.IsManualMode);
 
+        int visibleRows = GetVisibleIncidentRows(top);
+        PlaceSandboxCard(top + rt.rect.height + 10f);
+
         for (int r = 0; r < MaxIncidentRows; r++)
         {
             IncidentRow row = _incidentRows[r];
-            Incident inc = r < im.Open.Count ? im.Open[r] : null;
+            Incident inc = r < visibleRows && r < im.Open.Count ? im.Open[r] : null;
             row.Incident = inc;
             if (row.Root.activeSelf != (inc != null)) row.Root.SetActive(inc != null);
             if (inc != null) FillIncidentRow(row, inc, im);
@@ -216,7 +220,7 @@ public partial class HUDManager
 
     private void CreateInspectorRepairButton(Transform panel)
     {
-        _inspRepairBtn = UIFactory.CreateButton(panel, "Repair", "REPAIR", new Color(0.05f, 0.42f, 0.28f, 1f),
+        _inspRepairBtn = UIFactory.CreateButton(panel, "Repair", "REPAIR", UIFactory.ButtonPrimary,
             () => NodePlacementManager.Instance?.RepairSelectedNode(), 13f);
         _inspRepairBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
         _inspRepairBtn.gameObject.SetActive(false);
@@ -249,7 +253,7 @@ public partial class HUDManager
         if (_inspRepairBtn.gameObject.activeSelf != (label != null)) _inspRepairBtn.gameObject.SetActive(label != null);
         if (label == null) return;
         _inspRepairBtn.interactable = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.CanAfford(cost);
-        UIFactory.GetLabel(_inspRepairBtn).text = $"<b>{label}</b>  <size=88%>${cost:N0}  <color=#A7F3D0>[R]</color></size>";
+        UIFactory.GetLabel(_inspRepairBtn).text = $"<b>{label}</b>  <size=88%>${cost:N0}  <color=#A7F3D0>[{GameKeys.Label(GameAction.Repair)}]</color></size>";
     }
 
     // ─────────────────────────────────────────────────

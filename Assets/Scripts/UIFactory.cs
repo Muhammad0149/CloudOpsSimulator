@@ -19,23 +19,28 @@ public static class UIFactory
     public static readonly Color Border      = new Color(0.16f, 0.24f, 0.38f, 1f);
 
     public static readonly Color Accent  = new Color(0.22f, 0.74f, 0.97f);  // Sky 400  #38BDF8
-    public static readonly Color Emerald = new Color(0.06f, 0.73f, 0.51f);  // #10B981
-    public static readonly Color Amber   = new Color(0.96f, 0.62f, 0.04f);  // #F59E0B
-    public static readonly Color Rose    = new Color(0.94f, 0.27f, 0.27f);  // #EF4444
+    public static Color Emerald => GamePalette.Good; // the three status colours follow the
+    public static Color Amber   => GamePalette.Warn; // colour-blind setting
+    public static Color Rose    => GamePalette.Bad;
     public static readonly Color Gold    = new Color(0.98f, 0.80f, 0.08f);  // #FACC15
     public static readonly Color Violet  = new Color(0.66f, 0.33f, 0.97f);
 
+    // Dark enough for a contrast of at least 4.5:1 with the light labels on them.
+    public static readonly Color ButtonPrimary  = new Color(0.04f, 0.33f, 0.22f);
+    public static readonly Color ButtonSelected = new Color(0.07f, 0.27f, 0.50f);
+    public static readonly Color ButtonTutorial = new Color(0.36f, 0.27f, 0.02f);
+
     public static readonly Color TextPrimary = new Color(0.89f, 0.92f, 0.97f);
     public static readonly Color TextMuted   = new Color(0.58f, 0.64f, 0.72f);
-    public static readonly Color TextDim     = new Color(0.39f, 0.45f, 0.55f);
+    public static readonly Color TextDim     = new Color(0.51f, 0.57f, 0.67f);
 
     public const string HexAccent = "#38BDF8";
-    public const string HexGood = "#10B981";
-    public const string HexWarn = "#F59E0B";
-    public const string HexBad = "#EF4444";
+    public static string HexGood => GamePalette.GoodHex;
+    public static string HexWarn => GamePalette.WarnHex;
+    public static string HexBad => GamePalette.BadHex;
     public const string HexGold = "#FACC15";
-    public const string HexMuted = "#94A3B8";
-    public const string HexDim = "#64748B";
+    public const string HexMuted = "#A9B6C9";
+    public const string HexDim = "#8291AB";
     public const string HexText = "#E2E8F0";
 
     public static string Hex(Color c) => "#" + ColorUtility.ToHtmlStringRGB(c);
@@ -46,6 +51,21 @@ public static class UIFactory
         fill = Mathf.Clamp01(fill);
         if (fill < 0.5f) return Color.Lerp(Emerald, Amber, fill * 2f);
         return Color.Lerp(Amber, Rose, (fill - 0.5f) * 2f);
+    }
+
+    // ─── Fonts ───────────────────────────────────────
+
+    /// <summary>The bold weight of the default font (the font that is used for &lt;b&gt;).</summary>
+    public static TMP_FontAsset BoldFont
+    {
+        get
+        {
+            TMP_FontAsset font = TMP_Settings.defaultFontAsset;
+            if (font == null) return null;
+            TMP_FontWeightPair[] weights = font.fontWeightTable;
+            TMP_FontAsset bold = weights != null && weights.Length > 7 ? weights[7].regularTypeface : null;
+            return bold != null ? bold : font;
+        }
     }
 
     // ─── Generated Sprites ───────────────────────────
@@ -155,6 +175,42 @@ public static class UIFactory
                 return p => Mathf.Abs((Mathf.Abs(p.x) + Mathf.Abs(p.y) - 0.78f) * 0.7071f) - 0.13f;
             default: // Static: circle
                 return p => p.magnitude - 0.78f;
+        }
+    }
+
+    // ─── Attack packet shapes ────────────────────────
+    // Same shapes as AttackTypeInfo.GetGlyph: × ▼ □ ¤
+
+    private static Sprite[] _attackSprites;
+
+    /// <summary>White shape sprite for an attack type (tint it with the colour of Malicious).</summary>
+    public static Sprite GetAttackSprite(AttackType type)
+    {
+        if (_attackSprites == null)
+        {
+            _attackSprites = new Sprite[AttackTypeInfo.Count];
+            foreach (AttackType t in AttackTypeInfo.All)
+                _attackSprites[(int)t] = t == AttackType.Flood ? GetPacketSprite(RequestType.Malicious) : CreateSdfSprite(64, "Attack_" + t, AttackShapeSdf(t));
+        }
+        return _attackSprites[(int)type];
+    }
+
+    private static System.Func<Vector2, float> AttackShapeSdf(AttackType type)
+    {
+        switch (type)
+        {
+            case AttackType.Injection: // triangle pointing down
+                System.Func<Vector2, float> up = PacketShapeSdf(RequestType.Upload);
+                return p => up(new Vector2(p.x, -p.y));
+            case AttackType.Passwords: // hollow square
+                return p => Mathf.Abs(Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y)) - 0.62f) - 0.16f;
+            default: // Malware: disc with eight spikes, like a virus
+                return p =>
+                {
+                    float angle = Mathf.Repeat(Mathf.Atan2(p.y, p.x) + Mathf.PI / 8f, Mathf.PI / 4f) - Mathf.PI / 8f;
+                    float along = p.magnitude * Mathf.Cos(angle), across = Mathf.Abs(p.magnitude * Mathf.Sin(angle));
+                    return Mathf.Min(p.magnitude - 0.52f, Mathf.Max(across - 0.11f, along - 0.95f));
+                };
         }
     }
 
@@ -386,7 +442,7 @@ public static class UIFactory
     }
 
     public static TextMeshProUGUI CreateText(Transform parent, string name, string text, float size,
-                                             TextAlignmentOptions align = TextAlignmentOptions.MidlineLeft,
+                                             TextAlignmentOptions align = TextAlignmentOptions.Left,
                                              Color? color = null)
     {
         RectTransform rt = CreateRect(name, parent);
@@ -438,6 +494,85 @@ public static class UIFactory
         if (!c.TryGetComponent(out LayoutElement le)) le = c.gameObject.AddComponent<LayoutElement>();
         le.preferredWidth = 1f;
         le.flexibleWidth = 1f;
+    }
+
+    /// <summary>Row whose children share the height; the caller decides about the widths.</summary>
+    public static RectTransform CreateRow(Transform parent, string name, float height, float spacing)
+    {
+        RectTransform row = CreateRect(name, parent);
+        if (height > 0f)
+        {
+            LayoutElement le = row.gameObject.AddComponent<LayoutElement>();
+            le.preferredHeight = height;
+            le.flexibleHeight = 0f; // the row itself would otherwise take all free height
+        }
+        HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = spacing;
+        h.childAlignment = TextAnchor.MiddleCenter;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
+        return row;
+    }
+
+    /// <summary>Column whose children keep their preferred height and fill the width.</summary>
+    public static VerticalLayoutGroup CreateColumn(Transform parent, string name, float spacing)
+    {
+        VerticalLayoutGroup v = CreateRect(name, parent).gameObject.AddComponent<VerticalLayoutGroup>();
+        v.spacing = spacing;
+        v.childControlWidth = true;
+        v.childControlHeight = true;
+        v.childForceExpandWidth = true;
+        v.childForceExpandHeight = false;
+        return v;
+    }
+
+    public static Slider CreateSlider(Transform parent, string name, float min, float max, float value, UnityEngine.Events.UnityAction<float> onChanged)
+    {
+        RectTransform root = CreateRect(name, parent);
+        Slider slider = root.gameObject.AddComponent<Slider>();
+
+        // The whole height reacts to the mouse, not just the thin bar.
+        Image hit = CreatePanel(root, "HitArea", Color.clear, false, true);
+        Fill(hit.rectTransform);
+        Image track = CreatePanel(root, "Track", new Color(0.13f, 0.18f, 0.30f), true, false);
+        track.sprite = RoundedSmallSprite;
+        Place(track.rectTransform, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(0f, 12f));
+
+        // The slider stretches the fill over its parent's height, so that is as thin as the track.
+        RectTransform fillArea = CreateRect("FillArea", root);
+        Place(fillArea, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-24f, 12f));
+        Image fill = CreatePanel(fillArea, "Fill", Accent, true, false);
+        fill.sprite = RoundedSmallSprite;
+        fill.rectTransform.sizeDelta = new Vector2(24f, 0f);
+        RectTransform handleArea = CreateRect("HandleArea", root);
+        Fill(handleArea, 12f, 0f, 12f, 0f);
+        Image handle = CreatePanel(handleArea, "Handle", Color.white, false, true);
+        handle.sprite = CircleSprite;
+        handle.rectTransform.sizeDelta = new Vector2(26f, 0f);
+        handle.preserveAspect = true;
+
+        slider.fillRect = fill.rectTransform;
+        slider.handleRect = handle.rectTransform;
+        slider.targetGraphic = handle;
+        slider.navigation = new Navigation { mode = Navigation.Mode.None };
+        slider.minValue = min;
+        slider.maxValue = max;
+        slider.SetValueWithoutNotify(value);
+        slider.onValueChanged.AddListener(onChanged);
+        return slider;
+    }
+
+    /// <summary>Removes all children right away from layouts, and from memory at the end of the frame.</summary>
+    public static void Clear(Transform parent)
+    {
+        for (int i = parent.childCount - 1; i >= 0; i--)
+        {
+            GameObject child = parent.GetChild(i).gameObject;
+            child.SetActive(false);
+            Object.Destroy(child);
+        }
     }
 
     public static TextMeshProUGUI GetLabel(Button btn) => btn != null ? btn.GetComponentInChildren<TextMeshProUGUI>(true) : null;

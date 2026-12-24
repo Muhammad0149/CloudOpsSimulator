@@ -110,10 +110,12 @@ public class NodePlacementManager : MonoBehaviour
         }
     }
 
-    public float GetDefaultCostForIndex(int index) =>
+    public static float GetDefaultCostForIndex(int index) =>
         index >= 0 && index < DefaultCosts.Length ? DefaultCosts[index] : 200f;
 
-    public string GetNodeNameByIndex(int index) =>
+    public string GetNodeNameByIndex(int index) => GetServiceName(index);
+
+    public static string GetServiceName(int index) =>
         index >= 0 && index < NodeNames.Length ? NodeNames[index] : "Node";
 
     /// <summary>
@@ -225,33 +227,17 @@ public class NodePlacementManager : MonoBehaviour
         if (kb == null) return;
 
         // Ctrl is reserved for shortcuts such as Ctrl+Z
-        if (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed) return;
+        if (GameKeys.CtrlHeld) return;
 
-        if (kb.digit1Key.wasPressedThisFrame) SelectNodeToPlace(0);
-        if (kb.digit2Key.wasPressedThisFrame) SelectNodeToPlace(1);
-        if (kb.digit3Key.wasPressedThisFrame) SelectNodeToPlace(2);
-        if (kb.digit4Key.wasPressedThisFrame) SelectNodeToPlace(3);
-        if (kb.digit5Key.wasPressedThisFrame) SelectNodeToPlace(4);
-        if (kb.digit6Key.wasPressedThisFrame) SelectNodeToPlace(5);
-        if (kb.digit7Key.wasPressedThisFrame) SelectNodeToPlace(6);
-        if (kb.digit8Key.wasPressedThisFrame) SelectNodeToPlace(7);
-        if (kb.digit9Key.wasPressedThisFrame) SelectNodeToPlace(8);
-        if (kb.digit0Key.wasPressedThisFrame) SelectNodeToPlace(9);
+        for (int i = 0; i < NodeTypeCount; i++)
+            if (GameKeys.Down(GameKeys.Build(i))) SelectNodeToPlace(i);
 
-        if (kb.yKey.wasPressedThisFrame) SelectNodeToPlace(10);
-        if (kb.uKey.wasPressedThisFrame) SelectNodeToPlace(11);
-        if (kb.iKey.wasPressedThisFrame) SelectNodeToPlace(12);
-        if (kb.oKey.wasPressedThisFrame) SelectNodeToPlace(13);
-        if (kb.pKey.wasPressedThisFrame) SelectNodeToPlace(14);
-        if (kb.jKey.wasPressedThisFrame) SelectNodeToPlace(15);
-        if (kb.kKey.wasPressedThisFrame) SelectNodeToPlace(16);
-
-        if ((kb.deleteKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) && _selectedSourceNode != null)
+        if (GameKeys.Down(GameAction.Sell) && _selectedSourceNode != null)
         {
             SellSelectedNode();
         }
 
-        if (kb.rKey.wasPressedThisFrame) RepairSelectedNode();
+        if (GameKeys.Down(GameAction.Repair)) RepairSelectedNode();
 
         if (kb.escapeKey.wasPressedThisFrame)
         {
@@ -436,7 +422,7 @@ public class NodePlacementManager : MonoBehaviour
         Debug.Log($"[PLACEMENT] Deployed {spawnedObj.name} at {targetPos} for ${cost:N0}.");
         HUDManager.Instance?.NotifyTopologyChanged();
 
-        bool keepArmed = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
+        bool keepArmed = GameKeys.Held(GameAction.Modifier);
         if (!keepArmed) CancelPlacement();
     }
 
@@ -467,7 +453,7 @@ public class NodePlacementManager : MonoBehaviour
         if (!ValidateConnection(source, target, out string reason))
         {
             HUDManager.Instance?.ShowAlert(reason, AlertType.Danger);
-            if (target != null) VFXManager.Instance?.SpawnFloatingText(target.transform.position, "INVALID", new Color(0.94f, 0.27f, 0.27f), true);
+            if (target != null) VFXManager.Instance?.SpawnFloatingText(target.transform.position, "INVALID", UIFactory.Rose, true);
             return false;
         }
 
@@ -502,7 +488,7 @@ public class NodePlacementManager : MonoBehaviour
         if (im == null || !im.IncidentsEnabled) return;
         if (_selectedSourceNode == null)
         {
-            HUDManager.Instance?.ShowAlert("Select a damaged node first, then press R", AlertType.Info);
+            HUDManager.Instance?.ShowAlert($"Select a damaged node first, then press {GameKeys.Label(GameAction.Repair)}", AlertType.Info);
             return;
         }
         if (im.TryFixNode(_selectedSourceNode)) return;
@@ -679,7 +665,7 @@ public class NodePlacementManager : MonoBehaviour
             bool canAfford = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget >= GetCostForIndex(_armedIndex);
             bool valid = !occupied && canAfford;
 
-            float pulse = 0.30f + 0.08f * Mathf.Sin(Time.unscaledTime * 5f);
+            float pulse = 0.30f + 0.08f * Mathf.Sin(GameSettings.MotionTime * 5f);
             if (_ghostMaterial != null)
             {
                 _ghostMaterial.color = valid

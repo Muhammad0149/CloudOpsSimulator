@@ -20,6 +20,8 @@ public class SaveGame
     public WaveState Wave = new WaveState();
     public List<NodeState> Nodes = new List<NodeState>();
     public IncidentLogState Incidents = new IncidentLogState();
+    // The default is what files without this field get: their traffic always grew.
+    public SandboxRules Sandbox = new SandboxRules { GrowthPerWave = 0.25f };
 }
 
 [Serializable]
@@ -29,6 +31,8 @@ public class TelemetryState
     public int Generated, Successful, Dropped, Throttled, Parked, Breaches, Blocked;
     public float SessionTime, PeakRps, Revenue, UpkeepPaid;
     public string LastDropReason = "", LastBreachedNode = "";
+    public AttackType LastBreach;
+    public int[] AttacksBlocked = new int[0], AttacksBreached = new int[0]; // per AttackType
     public float[] RpsHistory = new float[0];     // oldest first
     public float[] RevenueBuckets = new float[0]; // oldest first
 }
@@ -72,6 +76,7 @@ public class NodeState
 public class RequestState
 {
     public RequestType Type;
+    public AttackType Attack;
     public float Age, Deadline;
     public bool FanOutCopy, QueueExtension;
     public int Retries;

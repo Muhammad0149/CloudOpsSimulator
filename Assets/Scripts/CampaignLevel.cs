@@ -52,6 +52,8 @@ public class CampaignLevel : ScriptableObject
     [Range(0f, 1f)] public float UploadChance = 0.50f;
     [Range(0f, 1f)] public float SearchChance = 0.0f;
     [Range(0f, 1f)] public float InferenceChance = 0.0f;
+    [Tooltip("Weights of the attack types: bot flood, injection, password guessing, malware.")]
+    public int[] AttackMix = (int[])AttackTypeInfo.DefaultMix.Clone();
 
     [Header("Win Objectives")]
     public int TargetSuccessfulRequests = 30;

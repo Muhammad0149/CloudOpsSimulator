@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 /// <summary>
 /// Tracks recent player actions and supports Ctrl+Z undo for placement,
@@ -156,12 +155,9 @@ public class UndoManager : MonoBehaviour
 
     private void Update()
     {
-        Keyboard kb = Keyboard.current;
-        if (kb == null) return;
         if (HUDManager.Instance != null && HUDManager.Instance.IsInputBlocked) return;
 
-        bool ctrl = kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed;
-        if (ctrl && kb.zKey.wasPressedThisFrame)
+        if (GameKeys.CtrlHeld && GameKeys.Down(GameAction.Undo))
         {
             Undo();
         }

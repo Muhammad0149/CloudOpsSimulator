@@ -140,7 +140,7 @@ public class CircuitBreaker : MonoBehaviour
         if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.IsOnline && FallbackNode.ReceiveRequest(req))
         {
             VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f), true);
-            BaseNode.RecordTransfer(contextNode, FallbackNode, req.Type);
+            BaseNode.RecordTransfer(contextNode, FallbackNode, req);
             return;
         }
 
@@ -160,7 +160,7 @@ public class CircuitBreaker : MonoBehaviour
         {
             NetworkTelemetry.Instance?.RegisterDrop(req.Type, "circuit breaker open");
         }
-        VFXManager.Instance?.SpawnFloatingText(transform.position, "CB SHED", new Color(0.94f, 0.27f, 0.27f), true);
+        VFXManager.Instance?.SpawnFloatingText(transform.position, "CB SHED", UIFactory.Rose, true);
     }
 
     private void TransitionTo(BreakerState newState)
@@ -174,7 +174,7 @@ public class CircuitBreaker : MonoBehaviour
                 _cooldownTimer = CooldownDuration;
                 _halfOpenSuccesses = 0;
                 Debug.LogWarning($"[CIRCUIT BREAKER] {nodeName} TRIPPED -> OPEN. Shedding traffic for {CooldownDuration:F1}s.");
-                VFXManager.Instance?.SpawnFloatingText(transform.position, "CB OPEN", new Color(0.94f, 0.27f, 0.27f));
+                VFXManager.Instance?.SpawnFloatingText(transform.position, "CB OPEN", UIFactory.Rose);
                 HUDManager.Instance?.ShowAlert($"Circuit breaker TRIPPED on {nodeName} — shedding traffic for {CooldownDuration:F0}s", AlertType.Danger);
                 break;
 
@@ -189,7 +189,7 @@ public class CircuitBreaker : MonoBehaviour
                 _consecutiveFailures = 0;
                 CurrentFailureRate = 0f;
                 Debug.Log($"[CIRCUIT BREAKER] {nodeName} probe succeeded -> CLOSED. Normal routing restored.");
-                VFXManager.Instance?.SpawnFloatingText(transform.position, "CB CLOSED", new Color(0.06f, 0.73f, 0.51f));
+                VFXManager.Instance?.SpawnFloatingText(transform.position, "CB CLOSED", UIFactory.Emerald);
                 HUDManager.Instance?.ShowAlert($"Circuit breaker on {nodeName} reset — downstream recovered", AlertType.Success);
                 break;
         }
@@ -238,7 +238,7 @@ public class CircuitBreaker : MonoBehaviour
         switch (State)
         {
             case BreakerState.Open:
-                float pulse = 0.5f + Mathf.PingPong(Time.unscaledTime * 4f, 0.5f);
+                float pulse = GameSettings.ReduceMotion ? 1f : 0.5f + Mathf.PingPong(Time.unscaledTime * 4f, 0.5f);
                 ledColor = new Color(0.95f * pulse, 0.1f, 0.1f, 1f);
                 break;
             case BreakerState.HalfOpen:

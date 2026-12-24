@@ -32,6 +32,12 @@ public class TrafficGeneratorNode : BaseNode
     [Range(0f, 1f)] public float MaliciousChance = 0.18f;
     [Range(0f, 1f)] public float InferenceChance = 0.06f;
 
+    /// <summary>Relative weights of the attack types, in the order of AttackType.</summary>
+    [HideInInspector] public int[] AttackMix = AttackTypeInfo.DefaultMix;
+
+    /// <summary>The part of MaliciousChance that comes from DDoS bursts: always bot floods.</summary>
+    [HideInInspector] public float FloodSurge = 0f;
+
     public float TotalWeight =>
         StaticChance + ReadChance + WriteChance + UploadChance + SearchChance + MaliciousChance + InferenceChance;
 
@@ -45,8 +51,9 @@ public class TrafficGeneratorNode : BaseNode
 
         if (!IsEmitting || RequestsPerSecond <= 0f) return;
 
-        _spawnTimer += Time.deltaTime;
         float interval = 1f / RequestsPerSecond;
+        // The old wait can be longer than the new interval: don't make up for it with a burst.
+        _spawnTimer = Mathf.Min(_spawnTimer, interval) + Time.deltaTime;
         int guard = 0;
         while (_spawnTimer >= interval && guard++ < 32)
         {
@@ -65,11 +72,12 @@ public class TrafficGeneratorNode : BaseNode
     {
         RequestType type = RollRequestType();
         NetworkRequest req = new NetworkRequest(type);
+        if (type == RequestType.Malicious) req.Attack = RollAttackType();
         NetworkTelemetry.Instance?.RegisterRequestSpawned();
         ForwardRequest(req);
     }
 
-    /// <summary>Copies a traffic profile (used by campaign levels).</summary>
+    /// <summary>Copies a traffic profile (used by campaign levels and the sandbox).</summary>
     public void ApplyProfile(float rps, float stat, float read, float write, float upload, float search, float malicious, float inference)
     {
         RequestsPerSecond = rps;
@@ -81,6 +89,9 @@ public class TrafficGeneratorNode : BaseNode
         MaliciousChance = malicious;
         InferenceChance = inference;
     }
+
+    private AttackType RollAttackType() =>
+        Random.value * MaliciousChance < FloodSurge ? AttackType.Flood : AttackTypeInfo.Roll(AttackMix);
 
     private RequestType RollRequestType()
     {

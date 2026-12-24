@@ -36,7 +36,7 @@ public abstract partial class BaseNode
         {
             s.Queue.Add(new RequestState
             {
-                Type = r.Type, Age = r.Age, Deadline = r.DeadLine,
+                Type = r.Type, Attack = r.Attack, Age = r.Age, Deadline = r.DeadLine,
                 FanOutCopy = r.IsFanOutCopy, QueueExtension = r.HasQueueExtension, Retries = r.RetryCount
             });
         }
@@ -80,7 +80,7 @@ public abstract partial class BaseNode
         {
             IncomingQueue.Enqueue(new NetworkRequest(r.Type)
             {
-                SpawnTime = Time.time - r.Age, DeadLine = r.Deadline,
+                Attack = r.Attack, SpawnTime = Time.time - r.Age, DeadLine = r.Deadline,
                 IsFanOutCopy = r.FanOutCopy, HasQueueExtension = r.QueueExtension, RetryCount = r.Retries
             });
         }

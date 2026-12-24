@@ -51,7 +51,7 @@ public class DeadLetterQueueNode : BaseNode
             // Re-drive: the retry gets a fresh deadline.
             req.RetryCount++;
             req.SpawnTime = Time.time;
-            req.DeadLine = RequestTypeInfo.GetDeadline(req.Type);
+            req.DeadLine = RequestTypeInfo.GetDeadline(req.Type) * SandboxRules.DeadlineScale;
             if (TryDeliver(req, out _, out _))
             {
                 VFXManager.Instance?.SpawnFloatingText(transform.position, "RETRY", new Color(0.96f, 0.60f, 0.15f), true);

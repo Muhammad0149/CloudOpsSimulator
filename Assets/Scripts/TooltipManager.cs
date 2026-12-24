@@ -30,6 +30,7 @@ public class TooltipManager : MonoBehaviour
         Instance = this;
         if (TooltipText != null)
         {
+            if (TMP_Settings.defaultFontAsset != null) TooltipText.font = TMP_Settings.defaultFontAsset;
             TooltipText.fontSize = 15f;
             TooltipText.alignment = TextAlignmentOptions.TopLeft;
             TooltipText.textWrappingMode = TextWrappingModes.Normal;

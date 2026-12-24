@@ -24,6 +24,10 @@ public class SaveManager : MonoBehaviour
     private static GameMode Mode => CampaignManager.Instance != null ? CampaignManager.Instance.CurrentMode : GameMode.Survival;
 
     private float _autosaveTimer;
+
+    /// <summary>When the game last saved itself (unscaled time), so the HUD can say so.</summary>
+    public float LastAutosaveAt { get; private set; } = float.NegativeInfinity;
+
     private bool _ownsAutosave; // the autosave file belongs to this run, not to an earlier one
 
     /// <summary>Whether there is a session worth saving right now.</summary>
@@ -75,7 +79,9 @@ public class SaveManager : MonoBehaviour
     public void Autosave()
     {
         _autosaveTimer = 0f;
-        if (Save(SaveSystem.AutoSlot)) _ownsAutosave = true;
+        if (!Save(SaveSystem.AutoSlot)) return;
+        _ownsAutosave = true;
+        LastAutosaveAt = Time.unscaledTime;
     }
 
     /// <summary>A lost run can't be continued. Manual saves are kept.</summary>
@@ -109,6 +115,7 @@ public class SaveManager : MonoBehaviour
         }
 
         if (WaveManager.Instance != null) save.Wave = WaveManager.Instance.CaptureState();
+        if (Mode == GameMode.Sandbox) save.Sandbox = SandboxRules.Current;
         if (IncidentManager.Instance != null) save.Incidents = IncidentManager.Instance.CaptureState(ids);
         return save;
     }
@@ -120,8 +127,13 @@ public class SaveManager : MonoBehaviour
     {
         _pending = save;
         CampaignManager cm = CampaignManager.Instance;
-        if (cm == null) SceneManager.LoadScene(CampaignManager.GameSceneName);
-        else if (save.Mode == GameMode.Sandbox) cm.StartSandboxMode();
+        if (cm == null) SceneLoader.Load(CampaignManager.GameSceneName, "Loading...");
+        else if (save.Mode == GameMode.Sandbox)
+        {
+            cm.StartSandboxMode();
+            save.Sandbox.Validate();
+            SandboxRules.Current = save.Sandbox; // before the scene's managers read them
+        }
         else cm.StartSurvivalMode();
     }
 
@@ -156,7 +168,7 @@ public class SaveManager : MonoBehaviour
         if (Camera.main != null && Camera.main.TryGetComponent<CameraController>(out var cam)) cam.ZoomToFit();
         NetworkTelemetry.Instance.SetPaused(true);
         HUDManager.Instance?.NotifyTopologyChanged();
-        HUDManager.Instance?.ShowAlert("Game loaded and paused. Press Space to continue.", AlertType.Success);
+        HUDManager.Instance?.ShowAlert($"Game loaded and paused. Press {GameKeys.Label(GameAction.Pause)} to continue.", AlertType.Success);
         Debug.Log($"[SAVE] Restored {nodes.Count} nodes ({SaveSystem.Describe(save)}).");
     }
 

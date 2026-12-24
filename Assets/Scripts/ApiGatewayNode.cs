@@ -46,7 +46,7 @@ public class ApiGatewayNode : BaseNode
             if (req.Type != RequestType.Malicious && !req.IsFanOutCopy)
             {
                 NetworkTelemetry.Instance?.RegisterThrottled();
-                VFXManager.Instance?.SpawnFloatingText(transform.position, "429", new Color(0.96f, 0.62f, 0.04f), true);
+                VFXManager.Instance?.SpawnFloatingText(transform.position, "429", UIFactory.Amber, true);
             }
             return true; // Answered with 429: handled gracefully, not dropped
         }

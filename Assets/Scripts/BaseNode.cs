@@ -181,7 +181,7 @@ public abstract partial class BaseNode : MonoBehaviour
         float elapsed = 0f;
         float duration = 0.45f;
 
-        while (elapsed < duration)
+        while (elapsed < duration && !GameSettings.ReduceMotion)
         {
             elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
@@ -415,13 +415,13 @@ public abstract partial class BaseNode : MonoBehaviour
         Color c = baseCol;
         if (IsFailed)
         {
-            float blink = Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
+            float blink = GameSettings.ReduceMotion ? 1f : Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
             c = Color.Lerp(new Color(0.10f, 0.02f, 0.03f), new Color(0.80f, 0.12f, 0.12f), blink);
         }
         else if (fill > 0.75f)
         {
-            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 8f);
-            c = Color.Lerp(baseCol, new Color(0.94f, 0.27f, 0.27f), 0.45f + 0.4f * pulse);
+            float pulse = 0.5f + 0.5f * Mathf.Sin(GameSettings.MotionTime * 8f);
+            c = Color.Lerp(baseCol, UIFactory.Rose, 0.45f + 0.4f * pulse);
         }
         else if (_isSelected)
         {
@@ -469,7 +469,7 @@ public abstract partial class BaseNode : MonoBehaviour
     private System.Collections.IEnumerator AnimateUpgradePulse()
     {
         float elapsed = 0f;
-        while (elapsed < 0.35f)
+        while (elapsed < 0.35f && !GameSettings.ReduceMotion)
         {
             elapsed += Time.unscaledDeltaTime;
             float t = elapsed / 0.35f;
@@ -635,11 +635,11 @@ public abstract partial class BaseNode : MonoBehaviour
     /// Every successful hand-off between two nodes goes through here: it updates both
     /// nodes' traffic mix and draws the packet travelling along the cable.
     /// </summary>
-    public static void RecordTransfer(BaseNode from, BaseNode to, RequestType type)
+    public static void RecordTransfer(BaseNode from, BaseNode to, NetworkRequest req)
     {
-        if (to != null) to.RecordTraffic(type);
-        if (from is TrafficGeneratorNode) from.RecordTraffic(type); // generators never receive
-        if (from != null && to != null) TrafficVisualizer.Instance?.SpawnPayloadVisual(from, to, type);
+        if (to != null) to.RecordTraffic(req.Type);
+        if (from is TrafficGeneratorNode) from.RecordTraffic(req.Type); // generators never receive
+        if (from != null && to != null) TrafficVisualizer.Instance?.SpawnPayloadVisual(from, to, req.Type, req.Attack);
     }
 
     public virtual bool ReceiveRequest(NetworkRequest req)
@@ -711,7 +711,7 @@ public abstract partial class BaseNode : MonoBehaviour
 
         if (_isSelected && _selectionRing != null)
         {
-            float pulse = 1f + Mathf.Sin(Time.unscaledTime * 6f) * 0.06f;
+            float pulse = 1f + Mathf.Sin(GameSettings.MotionTime * 6f) * 0.06f;
             _selectionRing.transform.localScale = new Vector3(pulse, 1f, pulse);
         }
 
@@ -731,7 +731,7 @@ public abstract partial class BaseNode : MonoBehaviour
         {
             if (_isHovered)
             {
-                float glow = 1.3f + Mathf.Sin(Time.unscaledTime * 4f) * 0.15f;
+                float glow = 1.3f + Mathf.Sin(GameSettings.MotionTime * 4f) * 0.15f;
                 Color body = BodyColor;
                 ApplyBodyColor(new Color(
                     Mathf.Min(body.r * glow, 1f),
@@ -937,7 +937,7 @@ public abstract partial class BaseNode : MonoBehaviour
             {
                 target = candidate;
                 TotalForwarded++;
-                RecordTransfer(this, candidate, req.Type);
+                RecordTransfer(this, candidate, req);
                 return true;
             }
         }
@@ -953,7 +953,7 @@ public abstract partial class BaseNode : MonoBehaviour
         {
             if (OutputNodes[i] is DeadLetterQueueNode dlq && CanReach(dlq) && dlq.ReceiveRequest(req))
             {
-                RecordTransfer(this, dlq, req.Type);
+                RecordTransfer(this, dlq, req);
                 LogVerbose($"[DLQ] {req.Id} diverted from {NodeName} to {dlq.NodeName}.");
                 return true;
             }
@@ -1004,9 +1004,10 @@ public abstract partial class BaseNode : MonoBehaviour
     public void BreachRequest(NetworkRequest req)
     {
         TotalBreaches++;
-        Debug.LogWarning($"[BREACH] Malicious request {req.Id} breached {NodeName}!");
-        NetworkTelemetry.Instance?.RegisterBreach(this);
-        VFXManager.Instance?.SpawnBreachEffect(transform.position);
+        Debug.LogWarning($"[BREACH] {AttackTypeInfo.GetName(req.Attack)} {req.Id} breached {NodeName}!");
+        NetworkTelemetry.Instance?.RegisterBreach(this, req.Attack);
+        VFXManager.Instance?.SpawnBreachEffect(transform.position, $"{req.Attack.ToString().ToUpperInvariant()} BREACH!");
+        if (req.Attack == AttackType.Malware) TakeMalwareDamage();
     }
 
     /// <summary>Security control neutralised an attack.</summary>
@@ -1014,7 +1015,7 @@ public abstract partial class BaseNode : MonoBehaviour
     {
         TotalBlocked++;
         LogVerbose($"[BLOCKED] {NodeName} neutralised {req.Id}.");
-        NetworkTelemetry.Instance?.RegisterBlocked();
+        NetworkTelemetry.Instance?.RegisterBlocked(req.Attack);
         VFXManager.Instance?.SpawnBlockEffect(transform.position, label);
     }
 

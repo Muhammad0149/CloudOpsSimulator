@@ -58,10 +58,10 @@ public class TrafficVisualizer : MonoBehaviour
     }
 
     /// <summary>Spawns a packet travelling along the cable from one node to another.</summary>
-    public void SpawnPayloadVisual(BaseNode from, BaseNode to, RequestType type = RequestType.Static)
+    public void SpawnPayloadVisual(BaseNode from, BaseNode to, RequestType type = RequestType.Static, AttackType attack = AttackType.Flood)
     {
         if (from == null || to == null) return;
-        Spawn(from, to, from.transform.position, to.transform.position, type);
+        Spawn(from, to, from.transform.position, to.transform.position, type, attack);
     }
 
     /// <summary>Legacy overload: packet between two world positions.</summary>
@@ -70,13 +70,13 @@ public class TrafficVisualizer : MonoBehaviour
         Spawn(null, null, start, end, type);
     }
 
-    private void Spawn(BaseNode from, BaseNode to, Vector3 start, Vector3 end, RequestType type)
+    private void Spawn(BaseNode from, BaseNode to, Vector3 start, Vector3 end, RequestType type, AttackType attack = AttackType.Flood)
     {
         if (_active.Count >= MaxActivePackets) return;
 
         PacketVisual v = GetVisual();
         Color c = RequestTypeInfo.GetColor(type);
-        v.Shape.sprite = UIFactory.GetPacketSprite(type);
+        v.Shape.sprite = type == RequestType.Malicious ? UIFactory.GetAttackSprite(attack) : UIFactory.GetPacketSprite(type);
         v.Shape.color = c;
         v.Glow.color = new Color(c.r, c.g, c.b, 0.45f);
         v.Trail.startColor = new Color(c.r, c.g, c.b, 0.75f);
@@ -86,11 +86,12 @@ public class TrafficVisualizer : MonoBehaviour
         // Approximate cable length (the curve sags a little) -> constant on-screen speed.
         float length = Vector3.Distance(start, end) * 1.1f;
         float duration = Mathf.Clamp(length / Mathf.Max(0.1f, PacketSpeed), MinTravelSeconds, MaxTravelSeconds);
+        if (SandboxRules.Active) duration /= SandboxRules.Current.PacketSpeedScale;
 
         var packet = new Packet
         {
             Visual = v, From = from, To = to, Start = start, End = end,
-            Progress = 0f, Duration = duration, Spin = type == RequestType.Malicious
+            Progress = 0f, Duration = duration, Spin = type == RequestType.Malicious && (attack == AttackType.Flood || attack == AttackType.Malware)
         };
 
         v.Root.transform.position = PointOf(packet, 0f);
@@ -155,7 +156,7 @@ public class TrafficVisualizer : MonoBehaviour
         Camera cam = Camera.main;
         Quaternion facing = cam != null ? cam.transform.rotation : Quaternion.identity;
         float dt = Time.deltaTime;
-        float spin = Time.unscaledTime * 240f;
+        float spin = GameSettings.MotionTime * 240f;
 
         for (int i = _active.Count - 1; i >= 0; i--)
         {

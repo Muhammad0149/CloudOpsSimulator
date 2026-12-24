@@ -30,8 +30,6 @@ public partial class HUDManager : MonoBehaviour
 
     [Header("Layout")]
     public float Spacing = 20f;
-    [Tooltip("UI is authored for this resolution and scaled to fit the screen.")]
-    public Vector2 ReferenceResolution = new Vector2(1920f, 1080f);
 
     [Header("Optional Elements")]
     public TMP_Text TitleText;
@@ -57,52 +55,12 @@ public partial class HUDManager : MonoBehaviour
     private const float TopBarHeight = 60f;
     private const float DockHeight = 118f;
 
-    // Node catalog shown in the dock (index = NodePlacementManager index)
-    private static readonly (string key, string name, string hex, string icon)[] Catalog =
-    {
-        ("1", "Generator",     "#FACC15", "GEN"),
-        ("2", "Load Balancer", "#38BDF8", "LB"),
-        ("3", "Compute",       "#4ADE80", "CPU"),
-        ("4", "Firewall",      "#F87171", "FW"),
-        ("5", "CDN",           "#22D3EE", "CDN"),
-        ("6", "Storage",       "#CBD5E1", "S3"),
-        ("7", "Database",      "#FB923C", "DB"),
-        ("8", "Cache",         "#E879F9", "MEM"),
-        ("9", "Msg Queue",     "#818CF8", "MQ"),
-        ("0", "GPU Cluster",   "#F472B6", "GPU"),
-        ("Y", "Search",        "#2DD4BF", "IDX"),
-        ("U", "Identity",      "#FBBF24", "IDP"),
-        ("I", "API Gateway",   "#C084FC", "API"),
-        ("O", "Serverless",    "#A3E635", "FN"),
-        ("P", "Dead-Letter",   "#EF4444", "DLQ"),
-        ("J", "Pub/Sub",       "#60A5FA", "PUB"),
-        ("K", "Read Replica",  "#F59E0B", "REP"),
-    };
-
-    private static readonly string[] FallbackDescriptions =
-    {
-        "Internet clients. Emits a mix of request types.",
-        "Spreads traffic round-robin across servers.",
-        "Application server for dynamic requests.",
-        "Filters attacks at the edge.",
-        "Edge cache for STATIC requests.",
-        "Object storage for STATIC and UPLOAD requests.",
-        "Primary data store for READ, WRITE and SEARCH.",
-        "In-memory cache for READ queries.",
-        "Async buffer that absorbs spikes.",
-        "AI accelerator for INFERENCE requests.",
-        "Fast SEARCH index.",
-        "Authentication gate that rejects attacks.",
-        "Rate-limits ingress traffic.",
-        "Pay-per-use compute.",
-        "Catches requests that would be dropped.",
-        "Copies each message to every subscriber.",
-        "Read-only database copy."
-    };
-
     // ─── Top bar ─────────────────────────────────────
     private readonly List<TextMeshProUGUI> _statTexts = new List<TextMeshProUGUI>();
     private GameObject _topRightGroup;
+    private TextMeshProUGUI _brandText;
+    private string _brandLine;
+    private const float SavedNoticeSeconds = 4f;
     private TextMeshProUGUI _speedText;
     private TextMeshProUGUI _pauseBtnText;
 
@@ -121,6 +79,7 @@ public partial class HUDManager : MonoBehaviour
     private GameObject _trafficCard;
     private TextMeshProUGUI _trafficHeader;
     private Image[] _sparkBars;
+    private TextMeshProUGUI[] _attackCounts; // per AttackType; null in levels without attacks
     private const int SparkBarCount = 60;
     private const float SparkHeight = 44f;
 
@@ -169,6 +128,8 @@ public partial class HUDManager : MonoBehaviour
     private int _activeDockIndex = -1;
     private TextMeshProUGUI _coachText;
     private float _slowTimer;
+    private TextMeshProUGUI _keysText;
+    private readonly List<(TextMeshProUGUI, System.Func<string>)> _menuKeyHints = new List<(TextMeshProUGUI, System.Func<string>)>();
 
     private static readonly Color SlotColor = new Color(0.065f, 0.095f, 0.165f, 0.95f);
     private static readonly Color SlotActiveColor = new Color(0.10f, 0.30f, 0.52f, 1f);
@@ -183,22 +144,7 @@ public partial class HUDManager : MonoBehaviour
         Instance = this;
         OverlayCanvas = GetComponentInParent<Canvas>();
         if (OverlayCanvas != null) OverlayCanvas = OverlayCanvas.rootCanvas;
-        ConfigureCanvasScaler();
-    }
-
-    /// <summary>
-    /// The scene canvas used constant pixel size, so the HUD was tiny on 4K and
-    /// overflowed on small windows. Scale with the screen instead.
-    /// </summary>
-    private void ConfigureCanvasScaler()
-    {
-        if (OverlayCanvas == null) return;
-        CanvasScaler scaler = OverlayCanvas.GetComponent<CanvasScaler>();
-        if (scaler == null) scaler = OverlayCanvas.gameObject.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = ReferenceResolution;
-        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-        scaler.matchWidthOrHeight = 0.5f;
+        if (OverlayCanvas != null) InterfaceScale.Attach(OverlayCanvas);
     }
 
     private void Start()
@@ -223,18 +169,26 @@ public partial class HUDManager : MonoBehaviour
         CreatePhaseCard(root);
         CreateObjectiveCard(root);
         CreateIncidentCard(root);
+        CreateSandboxCard(root);
         CreateTrafficCard(root);
         CreateAlertStack(root);
         CreateNodeInspector(root);
         CreateBuildDock(root);
         CreateOverlays(root);
+        MenuNavigator.Create(OverlayCanvas, FrontWindow);
 
         // Keep the tooltip above everything else.
         if (TooltipManager.Instance != null && TooltipManager.Instance.TooltipPanel != null)
             TooltipManager.Instance.TooltipPanel.transform.SetAsLastSibling();
 
         SetupEnvironment();
+        GameKeys.Changed += RefreshKeyHints;
         ShowIntroIfNeeded();
+    }
+
+    private void OnDestroy()
+    {
+        GameKeys.Changed -= RefreshKeyHints;
     }
 
     private void Update()
@@ -267,13 +221,6 @@ public partial class HUDManager : MonoBehaviour
     private void LateUpdate()
     {
         FitDockSlots();
-
-        // Clicking a button leaves it "selected"; Space/Enter would then re-press it.
-        if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null &&
-            EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() == null)
-        {
-            EventSystem.current.SetSelectedGameObject(null);
-        }
     }
 
     // ─────────────────────────────────────────────────
@@ -313,8 +260,10 @@ public partial class HUDManager : MonoBehaviour
         else if (cm != null && cm.CurrentMode == GameMode.Sandbox) { mode = "SANDBOX"; modeHex = "#C084FC"; }
 
         TextMeshProUGUI brand = UIFactory.CreateText(bar, "Brand",
-            $"<color=#E2E8F0><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>\n<size=11><color={modeHex}>● {mode}</color></size>",
+            "",
             19f, TextAlignmentOptions.MidlineLeft);
+        _brandText = brand;
+        _brandLine = $"<color=#E2E8F0><b>CLOUD</b></color><color={UIFactory.HexAccent}><b>OPS</b></color>\n<size=11><color={modeHex}>● {mode}</color>";
         brand.lineSpacing = -8f;
         brand.textWrappingMode = TextWrappingModes.NoWrap;
         UIFactory.Place(brand.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), new Vector2(22f, 0f), new Vector2(260f, 0f));
@@ -352,22 +301,39 @@ public partial class HUDManager : MonoBehaviour
         rh.childForceExpandHeight = true;
 
         Color btnColor = new Color(0.08f, 0.13f, 0.23f, 1f);
-        AddFixedButton(right, "«", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedDown(), 15f);
+        AddTooltip(AddFixedButton(right, "«", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedDown(), 15f), () => KeyTip("Slower", GameAction.SpeedDown));
         Button pause = AddFixedButton(right, "||", btnColor, 40f, () => NetworkTelemetry.Instance?.TogglePause(), 15f);
         _pauseBtnText = UIFactory.GetLabel(pause);
+        AddTooltip(pause, () => KeyTip("Pause or continue", GameAction.Pause));
 
         Image speedBg = UIFactory.CreatePanel(right, "SpeedReadout", UIFactory.PanelInset, true, false);
         speedBg.gameObject.AddComponent<LayoutElement>().preferredWidth = 74f;
         _speedText = UIFactory.CreateText(speedBg.transform, "Speed", "1x", 15f, TextAlignmentOptions.Center);
         UIFactory.Fill(_speedText.rectTransform);
 
-        AddFixedButton(right, "»", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedUp(), 15f);
+        AddTooltip(AddFixedButton(right, "»", btnColor, 34f, () => NetworkTelemetry.Instance?.CycleSpeedUp(), 15f), () => KeyTip("Faster", GameAction.SpeedUp));
 
         RectTransform spacer = UIFactory.CreateRect("Spacer", right);
         spacer.gameObject.AddComponent<LayoutElement>().preferredWidth = 8f;
 
-        AddFixedButton(right, "?", new Color(0.10f, 0.20f, 0.32f, 1f), 36f, () => ToggleHelp(), 15f);
-        AddFixedButton(right, "MENU", new Color(0.13f, 0.16f, 0.26f, 1f), 74f, () => TogglePauseMenu(), 13f);
+        AddTooltip(AddFixedButton(right, "?", new Color(0.10f, 0.20f, 0.32f, 1f), 36f, () => ToggleHelp(), 15f), () => KeyTip("Guide", GameAction.Help));
+        AddTooltip(AddFixedButton(right, "MENU", new Color(0.13f, 0.16f, 0.26f, 1f), 74f, () => TogglePauseMenu(), 13f), () => KeyTip("Pause menu", "Esc"));
+    }
+
+    private static string KeyTip(string what, GameAction action) => KeyTip(what, GameKeys.Label(action));
+    private static string KeyTip(string what, string key) => $"<b>{what}</b>  <color={UIFactory.HexDim}>[{key}]</color>";
+
+    /// <summary>Shows a text next to the mouse while it is over the element.</summary>
+    private static EventTrigger AddTooltip(Component target, System.Func<string> text)
+    {
+        EventTrigger trigger = target.gameObject.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(text()));
+        var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+        exit.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(null));
+        trigger.triggers.Add(enter);
+        trigger.triggers.Add(exit);
+        return trigger;
     }
 
     private Button AddFixedButton(Transform parent, string label, Color color, float width, UnityEngine.Events.UnityAction onClick, float fontSize)
@@ -379,6 +345,11 @@ public partial class HUDManager : MonoBehaviour
 
     private void UpdateTopBar()
     {
+        // The mode under the name; right after an autosave also that the game is saved.
+        bool saved = SaveManager.Instance != null && Time.unscaledTime - SaveManager.Instance.LastAutosaveAt < SavedNoticeSeconds;
+        string brand = saved ? $"{_brandLine}   <color={UIFactory.HexText}>Autosaved</color></size>" : _brandLine + "</size>";
+        if (_brandText != null && _brandText.text != brand) _brandText.text = brand;
+
         NetworkTelemetry t = NetworkTelemetry.Instance;
         for (int i = 0; i < Stats.Count && i < _statTexts.Count; i++)
         {
@@ -414,7 +385,7 @@ public partial class HUDManager : MonoBehaviour
         {
             case HudStatType.Budget:
                 {
-                    if (t.IsSandbox) return Chip(stat.Label, "∞", UIFactory.HexGood);
+                    if (t.HasUnlimitedMoney) return Chip(stat.Label, "∞", UIFactory.HexGood);
                     string hex = t.Budget >= 200f ? UIFactory.HexGood : t.Budget >= 0f ? UIFactory.HexWarn : UIFactory.HexBad;
                     float net = t.NetIncomePerMinute;
                     string netHex = net >= 0f ? UIFactory.HexGood : UIFactory.HexBad;
@@ -483,7 +454,7 @@ public partial class HUDManager : MonoBehaviour
         frt.offsetMin = Vector2.zero;
         frt.offsetMax = Vector2.zero;
 
-        _startNowBtn = UIFactory.CreateButton(card.transform, "StartNow", "START ►", new Color(0.05f, 0.45f, 0.30f, 1f),
+        _startNowBtn = UIFactory.CreateButton(card.transform, "StartNow", "START ►", UIFactory.ButtonPrimary,
             () => WaveManager.Instance?.StartTrafficNow(), 13f);
         UIFactory.Place((RectTransform)_startNowBtn.transform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12f, -10f), new Vector2(96f, 30f));
     }
@@ -532,8 +503,12 @@ public partial class HUDManager : MonoBehaviour
         if (cm != null && cm.CurrentMode == GameMode.Sandbox)
         {
             _phaseTitle.text = "<color=#C084FC><b>SANDBOX</b></color>";
-            _phaseSub.text = "Unlimited budget · no defeat · experiment freely";
-            SetPhaseBar(0f, UIFactory.Violet);
+            SandboxRules rules = SandboxRules.Current;
+            string rate = $"<color={UIFactory.HexText}>{rules.GetRate(wm.DifficultyMultiplier):0.#} req/s</color> per generator";
+            _phaseSub.text = rules.GrowthPerWave > 0f
+                ? $"{rate} · grows in <color={UIFactory.HexText}>{Mathf.Max(0f, wm.WaveDurationSeconds - wm.WaveTimer):F0}s</color>"
+                : $"{rate} · steady";
+            SetPhaseBar(rules.GrowthPerWave > 0f ? wm.WaveProgress : 0f, UIFactory.Violet);
             return;
         }
 
@@ -667,32 +642,73 @@ public partial class HUDManager : MonoBehaviour
         grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
         grid.constraintCount = 2;
 
+        // Same shapes + colours as the packets on the cables. Attacks have a list of their own.
+        int entries = 0;
         foreach (RequestType type in RequestTypeInfo.All)
         {
-            RectTransform item = UIFactory.CreateRect($"Legend_{type}", legend);
-            // Same shape + colour as the packets on the cables
-            Image icon = UIFactory.CreatePanel(item, "Icon", RequestTypeInfo.GetColor(type), false, false);
-            icon.sprite = UIFactory.GetPacketSprite(type);
-            icon.preserveAspect = true;
-            RectTransform irt = icon.rectTransform;
-            irt.anchorMin = irt.anchorMax = new Vector2(0f, 0.5f);
-            irt.pivot = new Vector2(0f, 0.5f);
-            irt.sizeDelta = new Vector2(12f, 12f);
-            irt.anchoredPosition = new Vector2(1f, 0f);
-            string reward = type == RequestType.Malicious ? "attack" : $"${RequestTypeInfo.GetReward(type):0.00}";
-            TextMeshProUGUI txt = UIFactory.CreateText(item, "Label",
-                $"{type}  <color={UIFactory.HexDim}><size=85%>{reward}</size></color>", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
-            UIFactory.Fill(txt.rectTransform, 18f, 0f, 0f, 0f);
+            if (type == RequestType.Malicious) continue;
+            entries++;
+            AddLegendItem(legend, type.ToString(), UIFactory.GetPacketSprite(type), RequestTypeInfo.GetColor(type)).text =
+                $"{type}  <color={UIFactory.HexDim}><size=85%>${RequestTypeInfo.GetReward(type):0.00}</size></color>";
         }
 
-        int rows = Mathf.CeilToInt(RequestTypeInfo.All.Length / 2f);
-        card.rectTransform.sizeDelta = new Vector2(width, 86f + rows * 20f + 6f);
+        float bottom = 80f + Mathf.CeilToInt(entries / 2f) * 20f;
+        CampaignManager cm = CampaignManager.Instance;
+        if (cm == null || !cm.IsCampaign || cm.CurrentLevel.HasAttacks) bottom = CreateAttackList(card.transform, bottom, grid.cellSize);
+        card.rectTransform.sizeDelta = new Vector2(width, bottom + 10f);
+    }
+
+    private static TextMeshProUGUI AddLegendItem(Transform legend, string name, Sprite shape, Color color)
+    {
+        RectTransform item = UIFactory.CreateRect($"Legend_{name}", legend);
+        Image icon = UIFactory.CreatePanel(item, "Icon", color, false, false);
+        icon.sprite = shape;
+        icon.preserveAspect = true;
+        RectTransform irt = icon.rectTransform;
+        irt.anchorMin = irt.anchorMax = new Vector2(0f, 0.5f);
+        irt.pivot = new Vector2(0f, 0.5f);
+        irt.sizeDelta = new Vector2(12f, 12f);
+        irt.anchoredPosition = new Vector2(1f, 0f);
+        TextMeshProUGUI txt = UIFactory.CreateText(item, "Label", "", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
+        txt.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Fill(txt.rectTransform, 18f, 0f, 0f, 0f);
+        return txt;
+    }
+
+    /// <summary>Every attack type with how many were blocked and how many got in. Returns its lower edge.</summary>
+    private float CreateAttackList(Transform card, float top, Vector2 cellSize)
+    {
+        TextMeshProUGUI title = UIFactory.CreateText(card, "AttackHeader",
+            $"<b>ATTACKS</b> · <color={UIFactory.HexGood}>blocked</color> / <color={UIFactory.HexBad}>got in</color>", 12.5f, TextAlignmentOptions.MidlineLeft, UIFactory.TextMuted);
+        UIFactory.Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(12f, -top - 4f), new Vector2(-24f, 20f));
+
+        RectTransform list = UIFactory.CreateRect("Attacks", card);
+        float height = Mathf.CeilToInt(AttackTypeInfo.Count / 2f) * cellSize.y;
+        UIFactory.Place(list, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(12f, -top - 24f), new Vector2(-24f, height));
+        GridLayoutGroup grid = list.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = cellSize;
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 2;
+
+        _attackCounts = new TextMeshProUGUI[AttackTypeInfo.Count];
+        foreach (AttackType type in AttackTypeInfo.All)
+            _attackCounts[(int)type] = AddLegendItem(list, "Attack_" + type, UIFactory.GetAttackSprite(type), RequestTypeInfo.GetColor(RequestType.Malicious));
+        return top + 24f + height;
     }
 
     private void UpdateTrafficCard()
     {
         NetworkTelemetry t = NetworkTelemetry.Instance;
         if (_sparkBars == null || t == null) return;
+
+        if (_attackCounts != null)
+        {
+            foreach (AttackType type in AttackTypeInfo.All)
+            {
+                int blocked = t.AttacksBlocked[(int)type], gotIn = t.AttacksBreached[(int)type];
+                _attackCounts[(int)type].text = $"{type}  <size=90%><color={(blocked > 0 ? UIFactory.HexGood : UIFactory.HexDim)}>{blocked}</color> / <color={(gotIn > 0 ? UIFactory.HexBad : UIFactory.HexDim)}>{gotIn}</color></size>";
+            }
+        }
 
         float[] history = t.RpsHistory;
         int latest = t.RpsHistoryIndex;
@@ -879,7 +895,7 @@ public partial class HUDManager : MonoBehaviour
         bh.childForceExpandWidth = true;
         bh.childForceExpandHeight = true;
 
-        _inspUpgradeBtn = UIFactory.CreateButton(btnRow, "Upgrade", "UPGRADE", new Color(0.07f, 0.32f, 0.55f, 1f),
+        _inspUpgradeBtn = UIFactory.CreateButton(btnRow, "Upgrade", "UPGRADE", UIFactory.ButtonSelected,
             () => NodePlacementManager.Instance?.UpgradeSelectedNode(), 12f);
         _inspDisconnectBtn = UIFactory.CreateButton(btnRow, "Disconnect", "UNWIRE", new Color(0.16f, 0.20f, 0.30f, 1f),
             () => NodePlacementManager.Instance?.DisconnectSelectedNode(), 12f);
@@ -1045,11 +1061,10 @@ public partial class HUDManager : MonoBehaviour
         _coachText.textWrappingMode = TextWrappingModes.NoWrap;
         UIFactory.Place(_coachText.rectTransform, new Vector2(0f, 1f), new Vector2(0.6f, 1f), new Vector2(0f, 1f), new Vector2(24f, 0f), new Vector2(0f, 36f));
 
-        TextMeshProUGUI keys = UIFactory.CreateText(dockRoot, "Keys",
-            $"<color={UIFactory.HexMuted}>WASD</color> pan  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>Wheel</color> zoom  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>F</color> fit  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>Space</color> pause  <color={UIFactory.HexDim}>·</color>  <color={UIFactory.HexMuted}>H</color> help",
-            13f, TextAlignmentOptions.MidlineRight, UIFactory.TextDim);
-        keys.textWrappingMode = TextWrappingModes.NoWrap;
-        UIFactory.Place(keys.rectTransform, new Vector2(0.5f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, 0f), new Vector2(0f, 36f));
+        _keysText = UIFactory.CreateText(dockRoot, "Keys", "", 14f, TextAlignmentOptions.MidlineRight, UIFactory.TextDim);
+        _keysText.textWrappingMode = TextWrappingModes.NoWrap;
+        UIFactory.Place(_keysText.rectTransform, new Vector2(0.5f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, 0f), new Vector2(0f, 36f));
+        RefreshKeyHints();
 
         // Dock panel
         Image dock = UIFactory.CreatePanel(dockRoot, "Dock", new Color(0.025f, 0.038f, 0.072f, 0.95f));
@@ -1099,7 +1114,7 @@ public partial class HUDManager : MonoBehaviour
         _dockScroll.content = content;
 
         _dockSlots.Clear();
-        for (int i = 0; i < Catalog.Length; i++)
+        for (int i = 0; i < ServiceCatalog.All.Length; i++)
         {
             CreateDockSlot(content, i);
         }
@@ -1108,12 +1123,13 @@ public partial class HUDManager : MonoBehaviour
 
     private void CreateDockSlot(Transform content, int index)
     {
-        var (key, name, hex, icon) = Catalog[index];
+        ServiceInfo info = ServiceCatalog.All[index];
+        string hex = info.Hex;
         bool allowed = CampaignManager.Instance == null || CampaignManager.Instance.IsNodeAllowed(index);
         float cost = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetCostForIndex(index) : 0f;
         ColorUtility.TryParseHtmlString(hex, out Color accent);
 
-        Image bg = UIFactory.CreatePanel(content, $"Slot_{key}", allowed ? SlotColor : SlotLockedColor);
+        Image bg = UIFactory.CreatePanel(content, $"Slot_{index}", allowed ? SlotColor : SlotLockedColor);
         bg.rectTransform.sizeDelta = new Vector2(SlotMaxWidth, 0f);
         Button btn = bg.gameObject.AddComponent<Button>();
         btn.targetGraphic = bg;
@@ -1144,21 +1160,12 @@ public partial class HUDManager : MonoBehaviour
         UIFactory.Fill(txt.rectTransform, 4f, 4f, 4f, 8f);
 
         // Hover tooltip with the service description
-        string desc = null;
-        GameObject prefab = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetPrefabByIndex(index) : null;
-        if (prefab != null && prefab.TryGetComponent<BaseNode>(out var pn)) desc = pn.Description;
-        if (string.IsNullOrEmpty(desc)) desc = FallbackDescriptions[index];
-        string fullName = NodePlacementManager.Instance != null ? NodePlacementManager.Instance.GetNodeNameByIndex(index) : name;
-        string tip = $"<color={hex}><b>{fullName}</b></color>  <color={UIFactory.HexDim}>[{key}]</color>\n<size=90%><color={UIFactory.HexMuted}>{desc}</color></size>" +
-                     (allowed ? $"\n<color={UIFactory.HexGold}>{(cost > 0 ? $"${cost:N0}" : "Free")}</color>" : $"\n<color={UIFactory.HexBad}>Locked in this level</color>");
+        string price = allowed ? $"<color={UIFactory.HexGold}>{(cost > 0 ? $"${cost:N0}" : "Free")}</color>" : $"<color={UIFactory.HexBad}>Locked in this level</color>";
+        string BuildTip() =>
+            $"<color={hex}><b>{info.Name}</b></color>  <color={UIFactory.HexDim}>[{GameKeys.Label(GameKeys.Build(slotIndex))}]</color>\n" +
+            $"<size=90%><color={UIFactory.HexMuted}>{info.What}</color></size>\n{price}";
 
-        EventTrigger trigger = bg.gameObject.AddComponent<EventTrigger>();
-        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
-        enter.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(tip));
-        var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
-        exit.callback.AddListener(_ => TooltipManager.Instance?.SetExternalTooltip(null));
-        trigger.triggers.Add(enter);
-        trigger.triggers.Add(exit);
+        EventTrigger trigger = AddTooltip(bg, BuildTip);
 
         // EventTrigger swallows scroll events; forward them to the dock.
         var scroll = new EventTrigger.Entry { eventID = EventTriggerType.Scroll };
@@ -1166,6 +1173,23 @@ public partial class HUDManager : MonoBehaviour
         trigger.triggers.Add(scroll);
 
         _dockSlots.Add(new DockSlot { Index = index, Background = bg, Button = btn, Text = txt, Accent = accentBar, Allowed = allowed, Cost = cost });
+    }
+
+    /// <summary>Updates every permanent key label; called when the player changes a key.</summary>
+    private void RefreshKeyHints()
+    {
+        if (_keysText != null)
+        {
+            string dot = $"  <color={UIFactory.HexDim}>·</color>  ";
+            string Hint(string key, string what) => $"<color={UIFactory.HexText}>{key}</color> {what}";
+            _keysText.text = string.Join(dot,
+                Hint(GameKeys.PanLabel, "move"), Hint("Wheel", "zoom"), Hint(GameKeys.Label(GameAction.FitView), "fit"),
+                Hint(GameKeys.Label(GameAction.Pause), "pause"), Hint(GameKeys.Label(GameAction.Help), "guide"));
+        }
+        foreach (var (text, key) in _menuKeyHints) text.text = key();
+        RefreshDockAffordability();
+        UpdateNodeInspector();
+        UpdateCoachHint();
     }
 
     private void ScrollDock(float delta)
@@ -1179,7 +1203,8 @@ public partial class HUDManager : MonoBehaviour
         float budget = NetworkTelemetry.Instance != null ? NetworkTelemetry.Instance.Budget : float.MaxValue;
         foreach (var s in _dockSlots)
         {
-            var (key, name, hex, icon) = Catalog[s.Index];
+            ServiceInfo info = ServiceCatalog.All[s.Index];
+            string name = info.ShortName, hex = info.Hex, icon = info.Tag, key = GameKeys.Label(GameKeys.Build(s.Index));
             if (!s.Allowed)
             {
                 s.Text.text = $"<color=#475569><size=115%><b>{icon}</b></size></color>\n<color=#64748B><b>{name}</b></color>\n<size=85%><color={UIFactory.HexBad}>LOCKED</color></size>";
@@ -1322,12 +1347,12 @@ public partial class HUDManager : MonoBehaviour
 
         if (npm != null && npm.ArmedIndex >= 0)
         {
-            _coachText.text = $"<color={a}><b>Placing {npm.GetNodeNameByIndex(npm.ArmedIndex)}</b></color>  <color={UIFactory.HexMuted}>Click the grid · Shift+Click to place several · Right-click / Esc to cancel</color>";
+            _coachText.text = $"<color={a}><b>Placing {npm.GetNodeNameByIndex(npm.ArmedIndex)}</b></color>  <color={UIFactory.HexMuted}>Click the grid · {GameKeys.Label(GameAction.Modifier)}+Click to place several · Right-click / Esc to cancel</color>";
             return;
         }
         if (npm != null && npm.SelectedNode != null)
         {
-            _coachText.text = $"<color={a}><b>{npm.SelectedNode.NodeName} selected</b></color>  <color={UIFactory.HexMuted}>Click another node to wire it · Del to sell · Esc to deselect</color>";
+            _coachText.text = $"<color={a}><b>{npm.SelectedNode.NodeName} selected</b></color>  <color={UIFactory.HexMuted}>Click another node to wire it · {GameKeys.Label(GameAction.Sell)} to sell · Esc to deselect</color>";
             return;
         }
 
@@ -1336,7 +1361,7 @@ public partial class HUDManager : MonoBehaviour
             foreach (var inc in IncidentManager.Instance.Open)
             {
                 if (inc.IsTrafficEvent || inc.IsBeingFixed) continue;
-                _coachText.text = $"<color={(inc.IsActive ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{IncidentManager.GetTitle(inc.Type)}</b></color>  <color={UIFactory.HexText}>Click it in the list (left) to jump there, then press <b>R</b> to fix it.</color>";
+                _coachText.text = $"<color={(inc.IsActive ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{IncidentManager.GetTitle(inc.Type)}</b></color>  <color={UIFactory.HexText}>Click it in the list (left) to jump there, then press <b>{GameKeys.Label(GameAction.Repair)}</b> to fix it.</color>";
                 return;
             }
         }
@@ -1350,7 +1375,7 @@ public partial class HUDManager : MonoBehaviour
         }
 
         if (!hasGen)
-            _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 1</b></color>  <color={UIFactory.HexText}>Place a <b>Traffic Generator</b> (key 1, free) — it's where requests come from.</color>";
+            _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 1</b></color>  <color={UIFactory.HexText}>Place a <b>Traffic Generator</b> (key {GameKeys.Label(GameAction.Build0)}, free) — it's where requests come from.</color>";
         else if (!hasOther)
             _coachText.text = $"<color={UIFactory.HexWarn}><b>Step 2</b></color>  <color={UIFactory.HexText}>Deploy services that can serve requests, e.g. <b>Compute</b> + <b>Storage</b>.</color>";
         else if (!genWired)
@@ -1358,7 +1383,7 @@ public partial class HUDManager : MonoBehaviour
         else if (WaveManager.Instance != null && WaveManager.Instance.IsGracePeriod)
             _coachText.text = $"<color={UIFactory.HexGood}><b>Ready?</b></color>  <color={UIFactory.HexText}>Press <b>START</b> (top-left) to open the floodgates, or keep building.</color>";
         else
-            _coachText.text = $"<color={UIFactory.HexDim}>Hover a node for details · Right-click for actions · Ctrl+Z to undo recent changes</color>";
+            _coachText.text = $"<color={UIFactory.HexDim}>Hover a node for details · Right-click for actions · {GameKeys.Label(GameAction.Undo)} to undo recent changes</color>";
     }
 
     // ─────────────────────────────────────────────────

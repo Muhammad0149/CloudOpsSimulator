@@ -8,6 +8,9 @@
 - [Prerequisites](#-prerequisites)
 - [How to Clone and Open the Project](#-how-to-clone-and-open-the-project)
 - [Controls & How to Play](#-controls--how-to-play)
+- [Attack Types](#-attack-types)
+- [Main Menu, Guide & Settings](#-main-menu-guide--settings)
+- [HCI principles in CloudOps](Docs/HCI.md) (separate page with screenshots)
 - [Core Architecture & Nodes](#-core-architecture--nodes)
 - [Telemetry & Game Metrics](#-telemetry--game-metrics)
 - [Project Structure](#-project-structure)
@@ -20,7 +23,7 @@ Before getting started, make sure you have the following installed:
 
 - **Git:** [Download Git](https://git-scm.com/)
 - **Unity Hub:** [Download Unity Hub](https://unity.com/download)
-- **Unity Editor Version:** `6000.3.8f1` (Unity 6)
+- **Unity Editor Version:** `6000.4.0f1` (Unity 6)
   - Ensure you have the **Universal Render Pipeline (URP)** and **Windows/Mac Build Support** installed if you plan to build executables.
 
 ---
@@ -48,7 +51,7 @@ cd CloudOpsSimulator
    Assets > Scenes > MainMenu.unity
    ```
 3. Double-click **`MainMenu.unity`** to load the game entry point.
-4. Press the **Play button (▶️)** at the top of the Unity Editor to launch the Main Menu, select a mode (Campaign, Survival, Sandbox), or explore the Architecture Reference Guide!
+4. Press the **Play button (▶️)** at the top of the Unity Editor to launch the Main Menu, select a mode (Campaign, Survival, Sandbox), or open the **Guide** or **Settings**.
 
 ---
 
@@ -111,18 +114,42 @@ Structured architectural challenges that introduce cloud design patterns step-by
 ### 2. ⚡ Survival Mode (Endless Wave Escalation)
 - Starts with a **15-second preparation phase**: no traffic and no upkeep bills while you build. Press **START ►** on the phase card to begin early.
 - Waves then advance every 45 seconds: generator traffic grows +25% per wave and the attack share grows from 18% (+2% per wave, capped at 45%).
+- Attacks start with bot floods and injection. **Password guessing** joins in wave 3 and **malware** in wave 5. See [Attack Types](#-attack-types).
 - From wave 2, **live incidents** break things: cable cuts, memory leaks, traffic spikes and (from wave 3) DDoS bursts. They start about every 34 s and get more frequent, and up to three can overlap in later waves. See [Live Incidents](#5--live-incidents-node-health--after-action-report).
 - Requires continuous topological expansion, load balancing, multi-tier caching, and real-time node tier upgrades (T1 $\rightarrow$ T3).
 
 ### 3. 🧪 Sandbox Mode (Architecture Lab)
-- Unconstrained architecture lab: the budget shows as **∞** (it is topped back up automatically), there is no defeat, and all 17 services are available.
-- **Chaos Lab:** nothing breaks at random here. Use the **CUT CABLE**, **LEAK**, **SPIKE** and **DDoS** buttons (left) to break your own design on purpose and see how it copes.
+- Unconstrained architecture lab: the budget shows as **∞** (it is topped back up automatically) unless you set a limit, there is no defeat, and all 17 services are available.
+- **Chaos Lab** (left): break your own design on purpose with **CUT** (a cable), **LEAK** (memory), **CRASH** (a service), **SPIKE** and **DDoS**.
+- **Sandbox Controls** (below it): change the traffic, the incidents and the rules while the game runs. Every change applies at once. Click the title to fold the panel away.
+
+| Tab | Setting | Range (default) |
+| :--- | :--- | :--- |
+| **Traffic** | Requests per second of each generator | 0–20 (2) |
+| | Growth every 45 s | 0–100% (steady) |
+| | Mix: weight of each of the seven request types, attacks (**Malicious**) included. The number shown is the resulting share. | 0–100 each |
+| | Ready-made mixes: **NORMAL**, **SHOP**, **MEDIA**, **AI**, **ATTACK** | (NORMAL) |
+| **Attacks** | Mix: weight of each [attack type](#-attack-types) | 0–100 each (35 / 25 / 25 / 15) |
+| | How many of each type the Firewall and the Identity Provider stop | 0–100% (see Attack Types) |
+| **Incidents** | Random incidents per minute, at most 4 open at a time | 0–12 (off) |
+| | Chance of each type: cable cut, memory leak, server crash, traffic spike, DDoS attack | 0–100 each (equal) |
+| | Strength of spikes and DDoS attacks, also for the buttons | x1.5–x5 (x2) |
+| | How long both last | 5–60 s (15 s) |
+| **Rules** | Time limits of requests | 50–300% (100%) |
+| | Packet animation speed (looks only) | 25–300% (100%) |
+| | Overloaded services wear out or stay healthy | (wear out) |
+| | Money: unlimited, or start again with $1k, $5k or $20k. There is no defeat either way. | (unlimited) |
+
+- **RESTART STATS** sets goodput, drops, breaches and the other counters back to zero, so you can measure one change on its own. **DEFAULTS** resets every setting.
+- The settings are kept on **Restart** and stored in sandbox saves. A new sandbox starts with the defaults.
+- With growth on, one generator never sends more than 50 requests per second (spikes and DDoS attacks come on top). Place more generators for more.
 
 ---
 
 ## 🎮 Controls & How to Play
 
 ### Quick Reference
+These are the default keys. You can change them in **Settings > Controls**.
 
 | Input | Action |
 | :--- | :--- |
@@ -138,7 +165,7 @@ Structured architectural challenges that introduce cloud design patterns step-by
 | `W` `A` `S` `D` / arrows, `Shift` | Pan the camera (faster with Shift) — works while paused |
 | Mouse wheel, `F` | Zoom, frame all nodes |
 | `Space`, `+` / `−` | Pause / resume, change speed (0.5x – 3x) |
-| `H` or `F1` | How-to-play overlay |
+| `H` or `F1` | Guide |
 | `Esc` / right-click | Cancel placement or selection; with nothing selected, opens the pause menu |
 
 ### Node Deployment & Interactive Build Dock
@@ -149,7 +176,7 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
 | **`[1]`** | **Traffic Generator** | **Free** ($0) | $0/min | Internet clients emitting a weighted mix of 7 request types, including attacks. |
 | **`[2]`** | **Load Balancer** | **$150** | $10/min | Spreads traffic round-robin, sending each request type to the best downstream target. |
 | **`[3]`** | **Compute Node** | **$200** | $15/min | Application server. Passes data requests on; can run Search and Inference itself. |
-| **`[4]`** | **Firewall** | **$150** | $10/min | Blocks 85% of attacks on arrival and forwards clean traffic. |
+| **`[4]`** | **Firewall** | **$150** | $10/min | Blocks nearly all bot floods and injection, and most malware. Misses most password guessing. |
 | **`[5]`** | **CDN** | **$250** | $20/min | Serves 95% of STATIC requests instantly ("HIT"); misses go downstream. |
 | **`[6]`** | **Storage** | **$300** | $20/min | Terminal store that completes STATIC and UPLOAD requests. |
 | **`[7]`** | **Database** | **$350** | $30/min | Terminal store that completes READ, WRITE and SEARCH queries. |
@@ -157,7 +184,7 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
 | **`[9]`** | **Message Queue** | **$200** | $15/min | 100-slot buffer that gives requests +15 s of deadline and feeds workers as they free up. |
 | **`[0]`** | **GPU Cluster** | **$400** | $35/min | Completes INFERENCE requests with a 1.5x revenue bonus. |
 | **`[Y]`** | **Search Engine** | **$300** | $25/min | Completes SEARCH queries far faster than a database. |
-| **`[U]`** | **Identity Provider** | **$220** | $18/min | Authentication gate that rejects 90% of attacks. |
+| **`[U]`** | **Identity Provider** | **$220** | $18/min | Blocks nearly all password guessing and most malware, and about half of the rest. |
 | **`[I]`** | **API Gateway** | **$200** | $15/min | Token-bucket rate limiter: excess traffic gets HTTP 429 (small reputation cost) instead of a drop. |
 | **`[O]`** | **Serverless Function** | **$100** | $2/min | Pay-per-call compute ($0.04 per call) with cold starts after 6 s idle. |
 | **`[P]`** | **Dead-Letter Queue** | **$180** | $12/min | Catches requests that would be dropped. Wired to a worker it retries them (up to 2 times); otherwise it parks them for a small fee and a tiny reputation recovery. |
@@ -176,7 +203,7 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
   | Shape | Type | Shape | Type |
   | :---: | :--- | :---: | :--- |
   | ● | Static (green) | ○ | Search (cyan) |
-  | ■ | Read (blue) | × | Malicious (red, spinning) |
+  | ■ | Read (blue) | × ▼ □ ¤ | Attacks (red, see [Attack Types](#-attack-types)) |
   | ♦ | Write (orange) | ◊ | Inference (fuchsia) |
   | ▲ | Upload (yellow) | | |
 
@@ -186,17 +213,69 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
 - **Bankruptcy:** Operating capital drops below **-$1,000**.
 - **SLA Collapse:** Reputation reaches **0%**.
 - **Campaign only:** More breaches than the level allows, or the optional time limit expires.
-- The game-over screen shows time survived, wave reached, requests served, goodput, drops, blocks, breaches, peak traffic, revenue and upkeep, plus the **last drop reason** and **last breached node** to explain what went wrong. Buttons: **TRY AGAIN** / **RETRY LEVEL**, **INCIDENT REPORT** (if there were any incidents) and **MAIN MENU**.
+- The game-over screen shows time survived, wave reached, requests served, goodput, drops, blocks, breaches, peak traffic, revenue and upkeep, plus the **last drop reason** and **last breached node** to explain what went wrong, and **WHAT TO TRY** with advice that fits the cause. Buttons: **TRY AGAIN** / **RETRY LEVEL**, **INCIDENT REPORT** (if there were any incidents) and **MAIN MENU**.
 
 ### Command HUD
 - **Top bar:** Brand and current mode; stat chips for Budget (with net income per minute), Traffic, Goodput (coloured against the level's target), Reputation, Drops (+ HTTP 429 count) and Breaches (+ blocked count); speed controls (`«` `||` `»`), help (`?`) and **MENU** (pause menu).
 - **Phase card (top-left):** Preparation countdown with **START ►**, the current wave with difficulty and next-wave timer, or the campaign clock and progress bar.
 - **Incident list (left, Survival and Sandbox):** Every warning and active incident with a countdown and a one-click fix. Click an entry to jump to the problem. **REPORT** opens the after-action report.
-- **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic and a legend showing each request type's packet shape, colour and reward.
+- **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic, a legend showing each request type's packet shape, colour and reward, and the attacks blocked / got in per type.
 - **Alerts:** Stacked toasts colour-coded as info, success, warning or danger; repeated messages merge into one with a ×N counter.
-- **Pause menu (Esc / MENU):** Resume, How to Play, Incident Report, Save / Load (Survival and Sandbox), Restart, Main Menu. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
-- **Help overlay (H / F1 / ?):** Controls, request types with destinations and rewards, and the core rules. Shown automatically the first time you play.
+- **Pause menu (Esc / MENU):** Resume, Guide, Incident Report, Save / Load (Survival and Sandbox), Settings, Restart, Main Menu. Keys that do the same are shown on the buttons. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
+- **Guide (H / F1 / ?):** The same guide as in the main menu (see below). Shown automatically the first time you play.
 - **Tooltips:** Hovering a node shows its type, description, live queue, rate, upkeep and outputs; it lights the node up and stays on screen.
+
+---
+
+## 🛡 Attack Types
+
+Every malicious request is one of four types. All are red, and each has its own packet shape. ([AttackType.cs](Assets/Scripts/AttackType.cs))
+
+| | Type | Firewall stops | Identity Provider stops | If it gets in |
+| :---: | :--- | :---: | :---: | :--- |
+| × | **Bot flood** | 97% | 60% | -$10, -2% reputation |
+| ▼ | **Injection** | 96% | 50% | -$50, -8% reputation |
+| □ | **Password guessing** | 30% | 98% | -$25, -5% reputation |
+| ¤ | **Malware** (spiky disc on the cables) | 80% | 80% | -$25, -5% reputation, and the service loses 20% health where services can break. It never goes offline from malware alone. |
+
+- Both services in a row stop about 98 of 100 attacks. Either one alone lets more than 1 in 5 through when all types occur.
+- A **DDoS attack** adds bot floods only.
+- The traffic card (top right) counts what was blocked and what got in, per type. The first breach of each type tells you what stops it, and the after-action report names the type that got in most often.
+- **Where they occur:** Survival adds types over time (waves 1, 3 and 5). Level 3 has floods, injection and password guessing, and level 6 has all four. Other levels set theirs with `AttackMix` in the level asset. In Sandbox you choose.
+
+## 🧭 Main Menu, Guide & Settings
+
+The main menu starts Campaign, Survival and Sandbox and opens the guide and the settings. The network on the right is live: its packets use the same shapes and colours as in the game.
+
+### Guide
+| Tab | What it shows |
+| :--- | :--- |
+| **Basics** | The five steps of playing and all controls, with your own keys |
+| **Requests** | Each request type: what completes it, what it earns and its time limit |
+| **Services** | Each of the 17 services: what it does, when to use it, price, upkeep, speed, waiting room and its usual neighbours |
+| **Example networks** | Six networks you can copy, with price, strengths and weak points |
+
+### Settings
+Also in the pause menu. Everything is remembered between sessions.
+
+| Tab | Options |
+| :--- | :--- |
+| **Display** | Full screen or windowed, resolution, V-Sync, brightness (50–150%) |
+| **Audio** | Master, music and sound effects volume. The game has no sound yet; the values are saved for when it does |
+| **Controls** | Every key. Click one and press the new key. If that key was taken, the two actions swap |
+| **Accessibility** | Interface size (small, normal, large), colour-blind friendly colours, reduced motion. A preview shows the colours |
+
+- **Changing the display:** choose a mode and resolution and press **APPLY**. Unless you press **KEEP**, the old setting returns after 12 seconds.
+- **In the Unity Editor**, display mode and resolution can't be changed. Test them in a build.
+- `Esc`, `Enter` and the mouse always work the same way, and undo is always `Ctrl` plus a key.
+- **LARGE** is limited to what fits the window. The settings say so when that happens.
+
+### Using the menus
+- **By keyboard:** the arrow keys or `Tab` move a white frame, `Enter` presses the framed button, left / right changes a slider and `Esc` goes back. The keys are listed at the bottom right of every menu.
+- **Questions before a loss:** the game asks before restarting or leaving a campaign level, overwriting, loading or deleting a save, starting over an autosave, resetting all keys and quitting. It says what is lost and starts on the safe answer.
+- **Autosaved** appears under the game's name after each autosave.
+
+The principles behind this, with screenshots and a five-minute demonstration, are in [Docs/HCI.md](Docs/HCI.md).
 
 ---
 
@@ -238,7 +317,7 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
     - Specialized database cluster (ElasticSearch) optimized for indexing and executing `Search` traffic with high throughput.
 
 12. **[AuthNode](Assets/Scripts/AuthNode.cs):**
-    - Layer-7 Identity Provider (OAuth/Cognito) filtering credential attacks and unauthorized tokens (90% detection chance).
+    - Layer-7 Identity Provider (OAuth/Cognito) filtering credential attacks and unauthorized tokens (98% of password guessing).
 
 13. **[ApiGatewayNode](Assets/Scripts/ApiGatewayNode.cs):**
     - Ingress reverse proxy with token-bucket rate limiting that gracefully sheds excess traffic using HTTP 429 backpressure.
@@ -289,14 +368,19 @@ Enforced when wiring in [NodePlacementManager.cs](Assets/Scripts/NodePlacementMa
 
 ### 4. 🎨 Resolution-Independent UI ([HUDManager.cs](Assets/Scripts/HUDManager.cs), [UIFactory.cs](Assets/Scripts/UIFactory.cs))
 - Both scenes scale the UI from a 1920×1080 reference (`CanvasScaler` → *Scale With Screen Size*, match 0.5), so the layout looks the same on 1080p, 1440p, 4K and ultrawide. The build dock stretches with the screen and sizes its slots so all 17 fit without clipping.
-- `UIFactory` provides the shared palette, procedurally generated sprites (rounded panels, circles, stars, soft glows) and builders for panels, text and buttons. No art assets are needed, and the UI only uses characters that exist in the default TextMesh Pro font (the old emoji and ★ glyphs rendered as empty boxes).
+- `InterfaceScale` adds the interface size from the settings to this. Call `InterfaceScale.Attach(canvas)` for a new canvas.
+- Use `UIFactory.Emerald` / `Amber` / `Rose` (or `HexGood` / `HexWarn` / `HexBad`) for states and `RequestTypeInfo` for request colours. They come from `GamePalette` and follow the colour-blind setting.
+- For pulsing effects use `GameSettings.MotionTime` instead of `Time.unscaledTime`, so that **Reduce motion** stops them.
+- Change scenes with `SceneLoader.Load`, and ask before a loss with `ConfirmDialog.Show`.
+- `UIFactory` provides the shared palette, procedurally generated sprites (rounded panels, circles, stars, soft glows) and builders for panels, text and buttons. No art assets are needed.
+- **Font:** [Inter](https://rsms.me/inter/) Regular and SemiBold (`Assets/Fonts`, SIL Open Font License, licence included), set as the TextMesh Pro default. Characters Inter lacks, such as `■` and `♦`, come from LiberationSans. Emoji and `★` are in neither font, so don't use them in UI text.
 
 ### 5. 🔥 Live Incidents, Node Health & After-Action Report
 ([IncidentManager.cs](Assets/Scripts/IncidentManager.cs), [BaseNode.Health.cs](Assets/Scripts/BaseNode.Health.cs), [IncidentReport.cs](Assets/Scripts/IncidentReport.cs))
 
-Random in Survival, triggered by you in Sandbox, and scheduled in campaign levels 4–6. Levels 1–3 have none.
+Random in Survival, up to you in Sandbox (buttons, or random at the rate you set), and scheduled in campaign levels 4–6. Levels 1–3 have none.
 
-**Incidents.** Each one is announced 7 seconds ahead (3 in Sandbox) with an amber **!** badge over the target. The badge turns red when the incident starts and blue while it is being fixed.
+**Incidents.** Each one is announced 7 seconds ahead (3 with the Sandbox buttons) with an amber **!** badge over the target. The badge turns red when the incident starts and blue while it is being fixed.
 
 | Incident | What happens | What to do |
 | :--- | :--- | :--- |
@@ -328,7 +412,7 @@ Survival and Sandbox each have **three save slots and one autosave**. Campaign l
 - **Autosave:** every 60 seconds, and when you restart, return to the main menu or quit. It is paused while a menu is open. A new game replaces the previous autosave of that mode.
 - **Defeat:** losing a Survival run deletes that run's autosave. Your three slots are kept.
 - **What is saved:** nodes, tiers, cables, auto-scaled copies, waiting requests, health and repairs, circuit breakers, budget, reputation, statistics, the wave, and all incidents including open ones. The undo history is not saved.
-- **After loading**, the game is paused with every node in view. Press `Space` to continue.
+- **After loading**, the game is paused with every node in view. Press `Space` (or your own pause key) to continue.
 - **Files:** JSON in the `Saves` folder of Unity's persistent data path (on Windows `%USERPROFILE%\AppData\LocalLow\DefaultCompany\CloudOps Simulator\Saves`). Damaged files, or files from a newer version, are shown as such and can only be deleted.
 
 ### 7. ⚠️ Infrastructure Collapse & Defeat Modal
@@ -340,10 +424,10 @@ See **Defeat & Game-Over Conditions** above. When the game ends, the simulation 
 
 The simulation features a real-time observability engine via [NetworkTelemetry](Assets/Scripts/NetworkTelemetry.cs) and [HUDManager](Assets/Scripts/HUDManager.cs):
 
-- **💰 Budget:** Operating capital. Increases with served requests; decreases with upkeep (charged every 5 s once traffic has started) and breach penalties (-$25). The chip also shows **net income per minute** (rolling 60 s revenue minus current upkeep). Refunds from selling or undo are not counted as revenue.
+- **💰 Budget:** Operating capital. Increases with served requests; decreases with upkeep (charged every 5 s once traffic has started) and breach penalties (-$10 to -$50). The chip also shows **net income per minute** (rolling 60 s revenue minus current upkeep). Refunds from selling or undo are not counted as revenue.
 - **⚡ Traffic:** Requests generated per second, with a 60 s sparkline and peak value.
 - **📈 Goodput (%):** Served ÷ (served + dropped + breached + throttled). Blocked attacks and parked dead letters don't count against you.
-- **⭐ Reputation:** Customer trust. Regenerates +0.5/s; -0.5 per drop, -0.1 per HTTP 429, -5 per breach. Dropped or timed-out *attacks* cost nothing.
+- **⭐ Reputation:** Customer trust. Regenerates +0.5/s; -0.5 per drop, -0.1 per HTTP 429, -2 to -8 per breach. Dropped or timed-out *attacks* cost nothing.
 - **🚫 Drops:** Legitimate requests lost to full queues, missed deadlines or missing routes. The last reason is kept for the game-over screen.
 - **⚠️ Breaches:** Attacks that reached an internal service.
 
@@ -355,13 +439,16 @@ The simulation features a real-time observability engine via [NetworkTelemetry](
 Assets/
 ├── GridColor.mat        # High-tech cyber grid floor material
 ├── TechGrid.png         # Seamless 512x512 cyber blueprint grid texture
+├── Fonts/               # Inter font files, TextMesh Pro font assets & licence
 ├── Prefabs/             # Node prefabs (Client, Firewall, Load Balancer, Compute, CDN, Storage, DB, Cache)
+├── Resources/           # Brightness shader (loaded by name)
 ├── Scenes/              # Game scenes
-│   ├── MainMenu.unity           # Title screen, mode selector, level modal & architecture guide
+│   ├── MainMenu.unity           # Title screen, level select, guide & settings
 │   └── SampleScene.unity        # Main interactive 3D simulation scene
 ├── Scripts/             # Core simulation logic & managers
 │   ├── ApiGatewayNode.cs        # Token-bucket rate limiter (HTTP 429)
-│   ├── AuthNode.cs              # Identity provider (blocks 90% of attacks)
+│   ├── AttackType.cs            # Attack types: names, shapes, block rates, damage
+│   ├── AuthNode.cs              # Identity provider (blocks password guessing)
 │   ├── AutoScaler.cs            # Compute replica auto-scaling
 │   ├── BaseNode.cs              # Base class: queue, routing, outcomes, labels, node registry
 │   ├── BaseNode.Save.cs         # Saving and restoring one node
@@ -373,23 +460,36 @@ Assets/
 │   ├── CDNNode.cs / CacheNode.cs / DatabaseNode.cs / StorageNode.cs / ReadReplicaNode.cs / SearchEngineNode.cs
 │   ├── CircuitBreaker.cs        # CLOSED/OPEN/HALF-OPEN breaker with status LED & fallback
 │   ├── ComputeNode.cs / GPUClusterNode.cs / ServerlessNode.cs
+│   ├── ConfirmDialog.cs         # The question box used before something is lost
 │   ├── DeadLetterQueueNode.cs / MessageQueueNode.cs / PubSubNode.cs
-│   ├── FirewallNode.cs          # Edge attack filtering (85%)
+│   ├── FirewallNode.cs          # Edge attack filtering (floods, injection)
+│   ├── GameKeys.cs              # All keys: defaults, rebinding, names shown on screen
+│   ├── GamePalette.cs           # Status and request colours, normal and colour-blind friendly
+│   ├── GameSettings.cs          # Display, brightness, volume & accessibility settings
+│   ├── GuideView.cs             # Guide (main menu & in game)
 │   ├── HUDManager.cs            # Top bar, phase card, objectives, traffic card, alerts, inspector, dock
 │   ├── HUDManager.Incidents.cs  # Incident list, chaos buttons, repair button & after-action report
-│   ├── HUDManager.Overlays.cs   # Pause menu, help, campaign briefing, game over & victory screens
+│   ├── HUDManager.Overlays.cs   # Pause menu, guide, settings, campaign briefing, game over & victory screens
+│   ├── HUDManager.Sandbox.cs    # Sandbox controls panel
 │   ├── HUDManager.Saves.cs      # In-game save / load screen
 │   ├── IncidentManager.cs       # Schedules, applies and resolves incidents; keeps their history
 │   ├── IncidentReport.cs        # Builds the after-action report text
+│   ├── InterfaceScale.cs        # Fits a canvas to the screen and the chosen interface size
 │   ├── LoadBalancerNode.cs      # Type-aware round-robin router
-│   ├── MainMenuManager.cs       # Main menu, level select (unlocking + stars) & guide
+│   ├── MainMenuManager.cs       # Main menu & level select (unlocking + stars)
+│   ├── MenuNavigator.cs         # Menus by keyboard: focus frame and key hints
+│   ├── NetworkDiagram.cs        # Animated network drawing (main menu & guide)
 │   ├── NetworkRequest.cs        # Request model + per-type reward, deadline, colour, destination
 │   ├── NetworkTelemetry.cs      # Economy, metrics, speed/pause, defeat conditions
 │   ├── NodePlacementManager.cs  # Placement, ghost preview, wiring rules, context menu
+│   ├── SandboxRules.cs          # Everything the player can change in Sandbox, with defaults & ready-made mixes
 │   ├── SaveData.cs              # Save file format (plain data classes)
 │   ├── SaveListView.cs          # List of saved games (main menu & pause menu)
 │   ├── SaveManager.cs           # Captures and rebuilds a session, autosave
 │   ├── SaveSystem.cs            # Reads & writes save files
+│   ├── SceneLoader.cs           # Scene changes behind a loading screen
+│   ├── ServiceCatalog.cs        # Texts and numbers of all services, example networks
+│   ├── SettingsView.cs          # Settings screen (main menu & in game)
 │   ├── TooltipManager.cs        # Hover tooltips + node hover highlight
 │   ├── TrafficGeneratorNode.cs  # Ingress traffic generator
 │   ├── TrafficVisualizer.cs     # Pooled, shape-coded packets travelling along cables
@@ -491,5 +591,20 @@ New node types are saved automatically once they are in `NodePlacementManager.Se
 ### 6. Main Menu Note
 `MainMenu.unity` still contains an older copy of the menu that was saved into the scene. `MainMenuManager` deletes and rebuilds it every time the scene starts, so you don't need to do anything. If you want the editor's Scene view to match the game, you can optionally delete the `MainMenuRoot`, `LevelSelectModal` and `GuideModal` objects under the menu's Canvas and save the scene.
 
-### 6. Resetting Campaign Progress
-Stars, finished tutorials and the "seen help" flag are stored in `PlayerPrefs`. To reset them, use **Edit > Clear All PlayerPrefs** in the Unity Editor.
+### 7. Settings, Keys & Guide Notes
+None of this needs setup in the Editor.
+
+**Adding sound**
+1. Master volume already controls everything that plays through the scene's **Audio Listener**.
+2. Multiply the volume of a music **Audio Source** by `GameSettings.MusicVolume`, and of effects by `GameSettings.EffectsVolume`.
+3. Subscribe to `GameSettings.Changed` to update playing sounds when a slider moves (and unsubscribe in `OnDestroy`).
+4. Remove the "no sound yet" note in `SettingsView.BuildAudio`.
+
+**Adding a key**
+1. Add an entry to the `GameAction` enum and to the bindings in `GameKeys.cs`, in the same order. Placed between `Pause` and `Help`, it appears in the settings by itself.
+2. Check it with `GameKeys.Down(...)` or `GameKeys.Held(...)`. Show it with `GameKeys.Label(...)` instead of writing the key in a text.
+
+**Changing a service:** price and name come from `NodePlacementManager`. The upkeep, queue size and speed in `ServiceCatalog.cs` are copies of the values in the node scripts, so change both.
+
+### 8. Resetting Progress and Settings
+Stars, finished tutorials, the "seen help" flag, settings and keys are stored in `PlayerPrefs`. To reset only settings or keys, use the **RESET** button on the settings tab. To reset everything, use **Edit > Clear All PlayerPrefs** in the Unity Editor.

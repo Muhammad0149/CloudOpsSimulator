@@ -146,7 +146,7 @@ public class CableLink : MonoBehaviour
         if (IsDown)
         {
             // Dead cable: thin, dark red and sparking at the break.
-            float flicker = Mathf.PerlinNoise(Time.unscaledTime * 9f, 0.3f);
+            float flicker = GameSettings.ReduceMotion ? 1f : Mathf.PerlinNoise(Time.unscaledTime * 9f, 0.3f);
             Color dead = Color.Lerp(new Color(0.42f, 0.07f, 0.08f, 1f), new Color(0.95f, 0.20f, 0.15f, 1f), flicker > 0.6f ? 1f : 0.15f);
             _cableLine.startWidth = _cableLine.endWidth = 0.045f;
             _cableLine.startColor = _cableLine.endColor = dead;
@@ -165,10 +165,10 @@ public class CableLink : MonoBehaviour
         if (fill < 0.5f)
             baseColor = Color.Lerp(new Color(0.22f, 0.82f, 1f, 1f), new Color(0.96f, 0.80f, 0.08f, 1f), fill * 2f);
         else
-            baseColor = Color.Lerp(new Color(0.96f, 0.80f, 0.08f, 1f), new Color(0.94f, 0.27f, 0.27f, 1f), (fill - 0.5f) * 2f);
+            baseColor = Color.Lerp(new Color(0.96f, 0.80f, 0.08f, 1f), UIFactory.Rose, (fill - 0.5f) * 2f);
 
         float pulseSpeed = 3.5f + fill * 4f;
-        float pulse = 0.88f + Mathf.Sin(Time.unscaledTime * pulseSpeed) * 0.12f;
+        float pulse = 0.88f + Mathf.Sin(GameSettings.MotionTime * pulseSpeed) * 0.12f;
 
         Color c = baseColor * pulse;
         c.a = 1f;

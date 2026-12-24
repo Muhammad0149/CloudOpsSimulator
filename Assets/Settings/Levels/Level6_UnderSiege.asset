@@ -38,6 +38,11 @@ MonoBehaviour:
   UploadChance: 0
   SearchChance: 0
   InferenceChance: 0
+  AttackMix:
+  - 40
+  - 25
+  - 25
+  - 10
   TargetSuccessfulRequests: 260
   TargetBlockedAttacks: 250
   TargetGoodputPercentage: 80

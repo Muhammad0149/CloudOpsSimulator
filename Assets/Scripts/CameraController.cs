@@ -34,11 +34,10 @@ public class CameraController : MonoBehaviour
             transform.position = Vector3.Lerp(transform.position, _targetPosition, Time.unscaledDeltaTime * Smoothing);
             return;
         }
-        bool ctrlHeld = Keyboard.current != null && (Keyboard.current.leftCtrlKey.isPressed || Keyboard.current.rightCtrlKey.isPressed);
 
         Vector3 pos = _targetPosition;
 
-        // Calculate screen-relative planar directions so WASD always moves relative to the view
+        // Calculate screen-relative planar directions so the pan keys always move relative to the view
         Vector3 camForward = transform.forward;
         camForward.y = 0f;
         camForward.Normalize();
@@ -49,33 +48,32 @@ public class CameraController : MonoBehaviour
 
         Vector3 moveDir = Vector3.zero;
 
-        Keyboard kb = Keyboard.current;
         float currentSpeed = PanSpeed;
 
-        if (kb != null && !ctrlHeld)
+        if (!GameKeys.CtrlHeld)
         {
-            if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed)
+            if (GameKeys.Held(GameAction.Modifier))
                 currentSpeed *= SprintMultiplier;
 
-            if (kb.wKey.isPressed || kb.upArrowKey.isPressed)
+            if (GameKeys.Held(GameAction.PanUp))
                 moveDir += camForward;
-            if (kb.sKey.isPressed || kb.downArrowKey.isPressed)
+            if (GameKeys.Held(GameAction.PanDown))
                 moveDir -= camForward;
-            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed)
+            if (GameKeys.Held(GameAction.PanRight))
                 moveDir += camRight;
-            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)
+            if (GameKeys.Held(GameAction.PanLeft))
                 moveDir -= camRight;
 
             // Zoom-to-fit: frame all nodes
-            if (kb.fKey.wasPressedThisFrame)
+            if (GameKeys.Down(GameAction.FitView))
                 ZoomToFit();
 
             // Speed controls
-            if (kb.spaceKey.wasPressedThisFrame)
+            if (GameKeys.Down(GameAction.Pause))
                 NetworkTelemetry.Instance?.TogglePause();
-            if (kb.equalsKey.wasPressedThisFrame || kb.numpadPlusKey.wasPressedThisFrame)
+            if (GameKeys.Down(GameAction.SpeedUp))
                 NetworkTelemetry.Instance?.CycleSpeedUp();
-            if (kb.minusKey.wasPressedThisFrame || kb.numpadMinusKey.wasPressedThisFrame)
+            if (GameKeys.Down(GameAction.SpeedDown))
                 NetworkTelemetry.Instance?.CycleSpeedDown();
         }
 
@@ -97,7 +95,7 @@ public class CameraController : MonoBehaviour
                 float scrollDelta = Mathf.Abs(rawScroll) >= 1.5f ? (rawScroll / 120f) : rawScroll;
                 float zoomAmount = scrollDelta * ScrollSpeed;
 
-                if (kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed))
+                if (GameKeys.Held(GameAction.Modifier))
                 {
                     zoomAmount *= SprintMultiplier;
                 }

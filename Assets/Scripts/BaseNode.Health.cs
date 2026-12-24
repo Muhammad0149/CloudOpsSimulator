@@ -100,7 +100,7 @@ public abstract partial class BaseNode
 
         float drain = 0f;
         if (HasMemoryLeak) drain += LeakDrainPerSecond;
-        if (IsOverloaded) drain += OverloadWearPerSecond;
+        if (IsOverloaded && SandboxRules.OverloadDamageEnabled) drain += OverloadWearPerSecond;
         if (drain <= 0f) return;
 
         Health = Mathf.Max(0f, Health - drain * dt);
@@ -115,6 +115,15 @@ public abstract partial class BaseNode
             _wearWarned = true;
             HUDManager.Instance?.ShowAlert($"{NodeName} is overloaded and wearing out — repair it or add capacity", AlertType.Warning);
         }
+    }
+
+    /// <summary>Malware weakens a service, but doesn't take it offline by itself.</summary>
+    private void TakeMalwareDamage()
+    {
+        if (!CanFail || IsFailed || IsRepairing) return;
+        if (IncidentManager.Instance == null || !IncidentManager.Instance.IncidentsEnabled) return; // nothing breaks in this level
+        Health = Mathf.Min(Health, Mathf.Max(5f, Health - AttackTypeInfo.MalwareDamage));
+        _bodyColorDirty = true;
     }
 
     public void StartMemoryLeak()
