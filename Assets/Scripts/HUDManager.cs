@@ -171,6 +171,7 @@ public partial class HUDManager : MonoBehaviour
         CreateIncidentCard(root);
         CreateSandboxCard(root);
         CreateTrafficCard(root);
+        CreateWarningCard(root);
         CreateAlertStack(root);
         CreateNodeInspector(root);
         CreateBuildDock(root);
@@ -203,6 +204,7 @@ public partial class HUDManager : MonoBehaviour
         UpdateObjectiveCard();
         UpdateIncidentCard();
         UpdateTrafficCard();
+        UpdateWarningCard();
 
         if (_inspectedNode != null && _inspectorPanel != null && _inspectorPanel.activeSelf)
             UpdateNodeInspector();
@@ -291,7 +293,7 @@ public partial class HUDManager : MonoBehaviour
         // Right group: help, menu, speed
         RectTransform right = UIFactory.CreateRect("TopRight", bar);
         _topRightGroup = right.gameObject;
-        UIFactory.Place(right, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(330f, -16f));
+        UIFactory.Place(right, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(372f, -16f));
         HorizontalLayoutGroup rh = right.gameObject.AddComponent<HorizontalLayoutGroup>();
         rh.spacing = 6f;
         rh.childAlignment = TextAnchor.MiddleRight;
@@ -316,6 +318,7 @@ public partial class HUDManager : MonoBehaviour
         RectTransform spacer = UIFactory.CreateRect("Spacer", right);
         spacer.gameObject.AddComponent<LayoutElement>().preferredWidth = 8f;
 
+        AddTooltip(AddFixedButton(right, "$", new Color(0.10f, 0.20f, 0.32f, 1f), 36f, ToggleMetrics, 15f), () => KeyTip("Finances & metrics", GameAction.Metrics));
         AddTooltip(AddFixedButton(right, "?", new Color(0.10f, 0.20f, 0.32f, 1f), 36f, () => ToggleHelp(), 15f), () => KeyTip("Guide", GameAction.Help));
         AddTooltip(AddFixedButton(right, "MENU", new Color(0.13f, 0.16f, 0.26f, 1f), 74f, () => TogglePauseMenu(), 13f), () => KeyTip("Pause menu", "Esc"));
     }
@@ -748,6 +751,19 @@ public partial class HUDManager : MonoBehaviour
     /// <summary>Shows a toast notification. Repeated messages are merged (×N).</summary>
     public void ShowAlert(string message, AlertType type = AlertType.Warning)
     {
+        SoundManager.PlayAlert(type);
+        ShowToast(message, type);
+    }
+
+    /// <summary>Says why something the player just tried doesn't work.</summary>
+    public void ShowError(string message, AlertType type = AlertType.Warning)
+    {
+        SoundManager.Play(Sound.UiError);
+        ShowToast(message, type);
+    }
+
+    private void ShowToast(string message, AlertType type)
+    {
         if (_alertStack == null || string.IsNullOrEmpty(message)) return;
 
         foreach (var existing in _toasts)
@@ -959,6 +975,10 @@ public partial class HUDManager : MonoBehaviour
             if (n.TotalBreaches > 0)
                 sb.Append($"   <color={m}>Breaches</color> <color={UIFactory.HexBad}><b>{n.TotalBreaches}</b></color>");
         }
+
+        EarlyWarning warning = EarlyWarnings.Instance != null ? EarlyWarnings.Instance.Find(n) : null;
+        if (warning != null)
+            sb.Append($"\n<color={(warning.IsHappening ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{char.ToUpper(warning.Message[0])}{warning.Message.Substring(1)}.</b></color> {warning.Advice}.");
 
         string health = n.GetHealthText();
         if (!string.IsNullOrEmpty(health)) sb.Append($"\n{health}");

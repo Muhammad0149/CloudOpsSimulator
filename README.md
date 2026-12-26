@@ -161,6 +161,7 @@ These are the default keys. You can change them in **Settings > Controls**.
 | `Del` / `Backspace` | Sell the selected node |
 | `R` | Repair the selected node, or splice a cut cable attached to it |
 | `L` | Open / close the after-action report |
+| `M` | Open / close finances & metrics |
 | `Ctrl` + `Z` | Undo the last placement, wire or upgrade (full refund only within 10 s) |
 | `W` `A` `S` `D` / arrows, `Shift` | Pan the camera (faster with Shift) — works while paused |
 | Mouse wheel, `F` | Zoom, frame all nodes |
@@ -213,16 +214,18 @@ The bottom dock lists all 17 services with hotkey, live price and a coloured acc
 - **Bankruptcy:** Operating capital drops below **-$1,000**.
 - **SLA Collapse:** Reputation reaches **0%**.
 - **Campaign only:** More breaches than the level allows, or the optional time limit expires.
-- The game-over screen shows time survived, wave reached, requests served, goodput, drops, blocks, breaches, peak traffic, revenue and upkeep, plus the **last drop reason** and **last breached node** to explain what went wrong, and **WHAT TO TRY** with advice that fits the cause. Buttons: **TRY AGAIN** / **RETRY LEVEL**, **INCIDENT REPORT** (if there were any incidents) and **MAIN MENU**.
+- The game-over screen shows time survived, wave reached, requests served, goodput, drops, blocks, breaches, peak traffic, revenue and upkeep, plus the **last drop reason** and **last breached node** to explain what went wrong, and **WHAT TO TRY** with advice that fits the cause. Buttons: **TRY AGAIN** / **RETRY LEVEL**, **INCIDENT REPORT** (if there were any incidents), **METRICS** and **MAIN MENU**.
 
 ### Command HUD
-- **Top bar:** Brand and current mode; stat chips for Budget (with net income per minute), Traffic, Goodput (coloured against the level's target), Reputation, Drops (+ HTTP 429 count) and Breaches (+ blocked count); speed controls (`«` `||` `»`), help (`?`) and **MENU** (pause menu).
+- **Top bar:** Brand and current mode; stat chips for Budget (with net income per minute), Traffic, Goodput (coloured against the level's target), Reputation, Drops (+ HTTP 429 count) and Breaches (+ blocked count); speed controls (`«` `||` `»`), finances & metrics (`$`), help (`?`) and **MENU** (pause menu).
 - **Phase card (top-left):** Preparation countdown with **START ►**, the current wave with difficulty and next-wave timer, or the campaign clock and progress bar.
 - **Incident list (left, Survival and Sandbox):** Every warning and active incident with a countdown and a one-click fix. Click an entry to jump to the problem. **REPORT** opens the after-action report.
 - **Traffic card (top-right):** 60-second ingress sparkline with current/peak traffic, a legend showing each request type's packet shape, colour and reward, and the attacks blocked / got in per type.
+- **Early warnings (right, below the traffic card):** What is about to go wrong, in how many seconds, and a button that fixes it. The card is hidden while everything is fine. See [Early Warnings](#7--early-warnings).
 - **Alerts:** Stacked toasts colour-coded as info, success, warning or danger; repeated messages merge into one with a ×N counter.
-- **Pause menu (Esc / MENU):** Resume, Guide, Incident Report, Save / Load (Survival and Sandbox), Settings, Restart, Main Menu. Keys that do the same are shown on the buttons. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
+- **Pause menu (Esc / MENU):** Resume, Guide, Incident Report, Finances & Metrics, Save / Load (Survival and Sandbox), Settings, Restart, Main Menu. Keys that do the same are shown on the buttons. Opening any menu pauses the simulation and blocks world input; closing it restores the previous speed.
 - **Guide (H / F1 / ?):** The same guide as in the main menu (see below). Shown automatically the first time you play.
+- **Sound:** Placing, wiring, upgrading, repairing and selling each have their own sound, and so have refused actions, served and lost requests, blocked attacks, breaches, yellow and red alerts, victory and defeat. Traffic sounds get quieter when there is a lot of traffic. The music steps back while a menu is open.
 - **Tooltips:** Hovering a node shows its type, description, live queue, rate, upkeep and outputs; it lights the node up and stays on screen.
 
 ---
@@ -261,7 +264,7 @@ Also in the pause menu. Everything is remembered between sessions.
 | Tab | Options |
 | :--- | :--- |
 | **Display** | Full screen or windowed, resolution, V-Sync, brightness (50–150%) |
-| **Audio** | Master, music and sound effects volume. The game has no sound yet; the values are saved for when it does |
+| **Audio** | Master, music and sound effects volume. Moving the effects slider plays a sample |
 | **Controls** | Every key. Click one and press the new key. If that key was taken, the two actions swap |
 | **Accessibility** | Interface size (small, normal, large), colour-blind friendly colours, reduced motion. A preview shows the colours |
 
@@ -415,7 +418,24 @@ Survival and Sandbox each have **three save slots and one autosave**. Campaign l
 - **After loading**, the game is paused with every node in view. Press `Space` (or your own pause key) to continue.
 - **Files:** JSON in the `Saves` folder of Unity's persistent data path (on Windows `%USERPROFILE%\AppData\LocalLow\DefaultCompany\CloudOps Simulator\Saves`). Damaged files, or files from a newer version, are shown as such and can only be deleted.
 
-### 7. ⚠️ Infrastructure Collapse & Defeat Modal
+### 7. 🔮 Early Warnings
+([EarlyWarnings.cs](Assets/Scripts/EarlyWarnings.cs), [HUDManager.Warnings.cs](Assets/Scripts/HUDManager.Warnings.cs))
+
+The game watches trends twice a second and warns before something breaks. It works in every mode, but stays silent before the traffic starts and during the tutorial.
+
+| Warning | Based on | Looks ahead |
+| :--- | :--- | :---: |
+| **Overload** | The queue keeps growing: a line through its last 6 seconds shows when requests start to be lost. Also shown when an overloaded service is about to wear out and go offline. | 20 s |
+| **Growth** | The next wave, or an announced traffic spike or DDoS, is more than the service can process. | 20 s |
+| **Money** | Costs are higher than income, and the money runs out. Points at an idle service you could sell. | 45 s |
+| **Reputation** | Reputation is falling fast. | 25 s |
+
+- **The fix button** does the cheapest thing that solves it: **REPAIR** if damage slows the service down, **UPGRADE** if one tier is enough, otherwise **ADD** a second one (it arms the service, you place and wire it). Click the rest of the row to go to the service.
+- The same warning appears in the inspector of that service and in the **SERVICES** tab of the metrics panel.
+- Problems that already have an incident of their own stay in the incident list and aren't shown twice.
+- The metrics panel counts how many predicted overloads really happened. Overloads you prevented don't count as "happened".
+
+### 8. ⚠️ Infrastructure Collapse & Defeat Modal
 See **Defeat & Game-Over Conditions** above. When the game ends, the simulation freezes, the gameplay HUD is hidden, and all world input (camera, hotkeys, wiring, undo) is locked until you choose an option.
 
 ---
@@ -424,12 +444,23 @@ See **Defeat & Game-Over Conditions** above. When the game ends, the simulation 
 
 The simulation features a real-time observability engine via [NetworkTelemetry](Assets/Scripts/NetworkTelemetry.cs) and [HUDManager](Assets/Scripts/HUDManager.cs):
 
-- **💰 Budget:** Operating capital. Increases with served requests; decreases with upkeep (charged every 5 s once traffic has started) and breach penalties (-$10 to -$50). The chip also shows **net income per minute** (rolling 60 s revenue minus current upkeep). Refunds from selling or undo are not counted as revenue.
+- **💰 Budget:** Operating capital. Increases with served requests; decreases with upkeep (charged every 5 s once traffic has started) and breach penalties (-$10 to -$50). The chip also shows **net income per minute** (revenue of the last 60 s, minus current upkeep, usage fees and the cost of attacks that got in). Refunds from selling or undo are not counted as revenue.
 - **⚡ Traffic:** Requests generated per second, with a 60 s sparkline and peak value.
 - **📈 Goodput (%):** Served ÷ (served + dropped + breached + throttled). Blocked attacks and parked dead letters don't count against you.
 - **⭐ Reputation:** Customer trust. Regenerates +0.5/s; -0.5 per drop, -0.1 per HTTP 429, -2 to -8 per breach. Dropped or timed-out *attacks* cost nothing.
 - **🚫 Drops:** Legitimate requests lost to full queues, missed deadlines or missing routes. The last reason is kept for the game-over screen.
 - **⚠️ Breaches:** Attacks that reached an internal service.
+
+### Finances & Metrics Panel
+([MetricsView.cs](Assets/Scripts/MetricsView.cs), [TimeChart.cs](Assets/Scripts/TimeChart.cs), [MetricsHistory.cs](Assets/Scripts/MetricsHistory.cs))
+
+Open it with `M`, the **$** button, the pause menu or an end screen. The game is paused while it is open.
+
+- **FINANCES:** money, income, running costs and profit per minute, and how long the money lasts. Two charts show money and income against costs over the whole game. Two lists show where the money came from (per request type, sold services) and where it went (upkeep, new services, upgrades, repairs, usage fees, auto-scaling, attacks that got in).
+- **PERFORMANCE:** requests served and lost per second, goodput with its target, response time and reputation over time. Red stretches mark incidents, `W2`, `W3` … mark waves. Point at a chart to read the values of that moment in all four.
+- **SERVICES:** every service with its load, queue, requests handled, upkeep and state, the busiest first. Click one to go to it.
+
+One sample per second is recorded once the traffic has started. Long games keep at most 300 samples: when they are full, neighbouring ones are merged, so the charts always cover the whole game. Everything is saved with the game. In files saved before this panel existed, earlier income appears as "Not itemised".
 
 ---
 
@@ -441,7 +472,8 @@ Assets/
 ├── TechGrid.png         # Seamless 512x512 cyber blueprint grid texture
 ├── Fonts/               # Inter font files, TextMesh Pro font assets & licence
 ├── Prefabs/             # Node prefabs (Client, Firewall, Load Balancer, Compute, CDN, Storage, DB, Cache)
-├── Resources/           # Brightness shader (loaded by name)
+├── Resources/           # Files loaded by name: brightness shader and sounds
+│   └── Audio/                   # Music/ and Effects/
 ├── Scenes/              # Game scenes
 │   ├── MainMenu.unity           # Title screen, level select, guide & settings
 │   └── SampleScene.unity        # Main interactive 3D simulation scene
@@ -462,6 +494,7 @@ Assets/
 │   ├── ComputeNode.cs / GPUClusterNode.cs / ServerlessNode.cs
 │   ├── ConfirmDialog.cs         # The question box used before something is lost
 │   ├── DeadLetterQueueNode.cs / MessageQueueNode.cs / PubSubNode.cs
+│   ├── EarlyWarnings.cs         # Predicts overloads, money and reputation problems, and suggests a fix
 │   ├── FirewallNode.cs          # Edge attack filtering (floods, injection)
 │   ├── GameKeys.cs              # All keys: defaults, rebinding, names shown on screen
 │   ├── GamePalette.cs           # Status and request colours, normal and colour-blind friendly
@@ -469,15 +502,19 @@ Assets/
 │   ├── GuideView.cs             # Guide (main menu & in game)
 │   ├── HUDManager.cs            # Top bar, phase card, objectives, traffic card, alerts, inspector, dock
 │   ├── HUDManager.Incidents.cs  # Incident list, chaos buttons, repair button & after-action report
+│   ├── HUDManager.Metrics.cs    # Finances & metrics window
 │   ├── HUDManager.Overlays.cs   # Pause menu, guide, settings, campaign briefing, game over & victory screens
 │   ├── HUDManager.Sandbox.cs    # Sandbox controls panel
 │   ├── HUDManager.Saves.cs      # In-game save / load screen
+│   ├── HUDManager.Warnings.cs   # Early warnings card
 │   ├── IncidentManager.cs       # Schedules, applies and resolves incidents; keeps their history
 │   ├── IncidentReport.cs        # Builds the after-action report text
 │   ├── InterfaceScale.cs        # Fits a canvas to the screen and the chosen interface size
 │   ├── LoadBalancerNode.cs      # Type-aware round-robin router
 │   ├── MainMenuManager.cs       # Main menu & level select (unlocking + stars)
 │   ├── MenuNavigator.cs         # Menus by keyboard: focus frame and key hints
+│   ├── MetricsHistory.cs        # Samples of the whole game for the charts, kinds of costs
+│   ├── MetricsView.cs           # Finances & metrics panel: finances, performance, services
 │   ├── NetworkDiagram.cs        # Animated network drawing (main menu & guide)
 │   ├── NetworkRequest.cs        # Request model + per-type reward, deadline, colour, destination
 │   ├── NetworkTelemetry.cs      # Economy, metrics, speed/pause, defeat conditions
@@ -490,6 +527,8 @@ Assets/
 │   ├── SceneLoader.cs           # Scene changes behind a loading screen
 │   ├── ServiceCatalog.cs        # Texts and numbers of all services, example networks
 │   ├── SettingsView.cs          # Settings screen (main menu & in game)
+│   ├── SoundManager.cs          # Music and sound effects: loudness, limits, fades
+│   ├── TimeChart.cs             # Line chart over time with a cursor
 │   ├── TooltipManager.cs        # Hover tooltips + node hover highlight
 │   ├── TrafficGeneratorNode.cs  # Ingress traffic generator
 │   ├── TrafficVisualizer.cs     # Pooled, shape-coded packets travelling along cables
@@ -594,11 +633,14 @@ New node types are saved automatically once they are in `NodePlacementManager.Se
 ### 7. Settings, Keys & Guide Notes
 None of this needs setup in the Editor.
 
-**Adding sound**
-1. Master volume already controls everything that plays through the scene's **Audio Listener**.
-2. Multiply the volume of a music **Audio Source** by `GameSettings.MusicVolume`, and of effects by `GameSettings.EffectsVolume`.
-3. Subscribe to `GameSettings.Changed` to update playing sounds when a slider moves (and unsubscribe in `OnDestroy`).
-4. Remove the "no sound yet" note in `SettingsView.BuildAudio`.
+**Changing a sound:** replace its file in `Assets/Resources/Audio/Effects` or `Assets/Resources/Audio/Music` and keep the name. If it is too loud or too quiet, change its `Volume` in the table at the top of `SoundManager.cs`. A missing file only means silence.
+
+**Adding a sound**
+1. Put the file in `Assets/Resources/Audio/Effects`, named in snake case, for example `cable_cut.wav`.
+2. Add `CableCut` to the `Sound` enum and a line to the table in `SoundManager.cs`: loudness, shortest time between two plays, pitch variation.
+3. Call `SoundManager.Play(Sound.CableCut)` where it happens. The volume sliders apply by themselves.
+
+Messages choose their own sound: `HUDManager.ShowAlert` for events (yellow and red ones are heard), `HUDManager.ShowError` when the player tries something that isn't possible.
 
 **Adding a key**
 1. Add an entry to the `GameAction` enum and to the bindings in `GameKeys.cs`, in the same order. Placed between `Pause` and `Help`, it appears in the settings by itself.
@@ -606,5 +648,13 @@ None of this needs setup in the Editor.
 
 **Changing a service:** price and name come from `NodePlacementManager`. The upkeep, queue size and speed in `ServiceCatalog.cs` are copies of the values in the node scripts, so change both.
 
-### 8. Resetting Progress and Settings
+### 8. Early Warnings & Metrics Notes
+Neither needs setup in the Editor: `WaveManager` creates the `EarlyWarnings` component when the scene starts, and the panel is part of the HUD. How far the warnings look ahead is set by the constants at the top of `EarlyWarnings.cs`.
+
+**Adding a kind of cost**
+1. Add it at the end of the `CostType` enum in `MetricsHistory.cs` (saves store the position).
+2. Charge it with `NetworkTelemetry.Instance.DeductCost(amount, CostType.YourCost)`, and give it back with `Refund(amount, CostType.YourCost)`.
+3. Give it a readable name in `MetricsView.CostName`. It then appears in the FINANCES tab by itself.
+
+### 9. Resetting Progress and Settings
 Stars, finished tutorials, the "seen help" flag, settings and keys are stored in `PlayerPrefs`. To reset only settings or keys, use the **RESET** button on the settings tab. To reset everything, use **Edit > Clear All PlayerPrefs** in the Unity Editor.

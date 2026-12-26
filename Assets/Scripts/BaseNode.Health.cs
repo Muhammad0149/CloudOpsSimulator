@@ -38,6 +38,7 @@ public abstract partial class BaseNode
     private float _autoRestartTimer;
     private float _nextSmoke;
     private float _lastTimeoutAt = -100f;
+    private float _lastRefusedAt = -100f;
     private bool _wearWarned;
     private bool _bodyColorDirty;
 
@@ -53,6 +54,39 @@ public abstract partial class BaseNode
     /// <summary>The queue is nearly full, or requests are timing out in it.</summary>
     public bool IsOverloaded => WearsUnderLoad &&
         (QueueFill >= WearQueueFill || Time.time - _lastTimeoutAt < TimeoutWearSeconds);
+
+    /// <summary>It can't keep up right now: it turns requests away, or they time out in its queue.</summary>
+    public bool IsLosingRequests => IsOnline && Time.time - Mathf.Max(_lastRefusedAt, _lastTimeoutAt) < TimeoutWearSeconds;
+
+    /// <summary>Seconds until constant overload takes the node offline, or infinity when it isn't wearing out.</summary>
+    public float SecondsUntilWornOut =>
+        CanFail && IsOnline && !IsRepairing && IsOverloaded && SandboxRules.OverloadDamageEnabled &&
+        IncidentManager.Instance != null && IncidentManager.Instance.IncidentsEnabled
+            ? Health / OverloadWearPerSecond : float.PositiveInfinity;
+
+    /// <summary>True for buffers that are meant to fill up (message queues).</summary>
+    public bool IsBuffer => !WearsUnderLoad;
+
+    public bool IsSlowedByDamage => IsOnline && HealthShare < DegradedThreshold;
+
+    /// <summary>Queue length at which requests start to be lost: full, or too long for the last one to be served in time.</summary>
+    public float LossQueueLength
+    {
+        get
+        {
+            if (IsBuffer) return MaxQueueCapacity;
+            float patience = 0f, total = 0f;
+            foreach (RequestType type in RequestTypeInfo.All)
+            {
+                if (type == RequestType.Malicious) continue;
+                float share = GetMixShare(type);
+                patience += share * RequestTypeInfo.GetDeadline(type) * SandboxRules.DeadlineScale;
+                total += share;
+            }
+            if (total < 0.01f) return MaxQueueCapacity;
+            return Mathf.Clamp(EffectiveProcessingRate * patience / total, 1f, MaxQueueCapacity);
+        }
+    }
 
     /// <summary>Throughput after damage: full speed when healthy, slower when degraded, 0 when offline.</summary>
     public float EffectiveProcessingRate => IsFailed ? 0f : ProcessingRatePerSecond *
@@ -176,14 +210,15 @@ public abstract partial class BaseNode
         if (NetworkTelemetry.Instance != null && !NetworkTelemetry.Instance.CanAfford(cost))
         {
             string wait = IsFailed ? $" — it restarts by itself in {AutoRestartRemaining:F0}s" : "";
-            HUDManager.Instance?.ShowAlert($"Need ${cost:N0} to repair {NodeName}{wait}", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"Need ${cost:N0} to repair {NodeName}{wait}", AlertType.Warning);
             return false;
         }
 
-        NetworkTelemetry.Instance?.DeductCost(cost);
+        NetworkTelemetry.Instance?.DeductCost(cost, CostType.Repairs);
         _repairDuration = IsFailed ? OfflineRepairSeconds : OnlineRepairSeconds;
         _repairTimer = _repairDuration;
         IncidentManager.Instance?.MarkNoticed(this);
+        SoundManager.Play(Sound.NodeRepair);
         VFXManager.Instance?.SpawnFloatingText(transform.position, $"REPAIRING -${cost:N0}", UIFactory.Amber);
         Debug.Log($"[HEALTH] Repairing {NodeName} for ${cost:N0}.");
         HUDManager.Instance?.UpdateNodeInspector();

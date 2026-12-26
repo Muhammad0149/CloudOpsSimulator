@@ -44,7 +44,7 @@ public class DeadLetterQueueNode : BaseNode
 
     protected override void OnRequestProcessed(NetworkRequest req)
     {
-        NetworkTelemetry.Instance?.DeductCost(ReprocessingFeePerRequest);
+        NetworkTelemetry.Instance?.DeductCost(ReprocessingFeePerRequest, CostType.UsageFees);
 
         if (ValidOutputCount > 0 && req.RetryCount < MaxRetries)
         {

@@ -480,6 +480,7 @@ public static class UIFactory
         nav.mode = Navigation.Mode.None;
         btn.navigation = nav;
 
+        AddClickSound(btn);
         if (onClick != null) btn.onClick.AddListener(onClick);
 
         TextMeshProUGUI txt = CreateText(img.transform, "Label", $"<b>{label}</b>", fontSize, TextAlignmentOptions.Center);
@@ -487,6 +488,9 @@ public static class UIFactory
         Fill(txt.rectTransform, 6f, 0f, 6f, 0f);
         return btn;
     }
+
+    /// <summary>For buttons that aren't made by <see cref="CreateButton"/>.</summary>
+    public static void AddClickSound(Button button) => button.onClick.AddListener(() => SoundManager.Play(Sound.UiClick));
 
     /// <summary>Makes a layout child share the row width equally with its siblings.</summary>
     public static void EqualColumn(Component c)

@@ -94,11 +94,12 @@ public class UndoManager : MonoBehaviour
             bool expired = Time.unscaledTime - action.Timestamp > RefundWindowSeconds;
             if (expired && action.Type != ActionType.Wire)
             {
-                HUDManager.Instance?.ShowAlert($"Too late to undo (>{RefundWindowSeconds:F0}s). Use Decommission instead.", AlertType.Warning);
+                HUDManager.Instance?.ShowError($"Too late to undo (>{RefundWindowSeconds:F0}s). Use Decommission instead.", AlertType.Warning);
                 _history.Clear();
                 return false;
             }
 
+            SoundManager.Play(Sound.UiBack);
             switch (action.Type)
             {
                 case ActionType.Place: UndoPlacement(action); break;
@@ -108,7 +109,7 @@ public class UndoManager : MonoBehaviour
             return true;
         }
 
-        HUDManager.Instance?.ShowAlert("Nothing to undo", AlertType.Info);
+        HUDManager.Instance?.ShowError("Nothing to undo", AlertType.Info);
         return false;
     }
 
@@ -124,7 +125,7 @@ public class UndoManager : MonoBehaviour
         }
 
         Destroy(action.PlacedObject);
-        NetworkTelemetry.Instance?.Refund(action.PlacementCost);
+        NetworkTelemetry.Instance?.Refund(action.PlacementCost, CostType.Building);
 
         HUDManager.Instance?.ShowAlert($"Undo: {name} removed (+${action.PlacementCost:N0})", AlertType.Info);
         Debug.Log($"[UNDO] Removed {name}, refunded ${action.PlacementCost:N0}");
@@ -145,7 +146,7 @@ public class UndoManager : MonoBehaviour
         node.ProcessingRatePerSecond = action.PreviousProcessingRate;
         node.RefreshLabel();
 
-        NetworkTelemetry.Instance?.Refund(action.UpgradeCost);
+        NetworkTelemetry.Instance?.Refund(action.UpgradeCost, CostType.Upgrades);
 
         HUDManager.Instance?.ShowAlert($"Undo: {node.NodeName} back to T{action.PreviousTier} (+${action.UpgradeCost:N0})", AlertType.Info);
         HUDManager.Instance?.UpdateNodeInspector();

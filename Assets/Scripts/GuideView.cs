@@ -115,6 +115,7 @@ public class GuideView : MonoBehaviour
         KeyLine(right, GameKeys.Label(GameAction.Sell), "Sell selected");
         KeyLine(right, GameKeys.Label(GameAction.Repair), "Repair selected");
         KeyLine(right, GameKeys.Label(GameAction.Report), "Incident report");
+        KeyLine(right, GameKeys.Label(GameAction.Metrics), "Finances & metrics");
         KeyLine(right, GameKeys.Label(GameAction.Help), "This guide");
         TextMeshProUGUI hint = UIFactory.CreateText(right, "Hint", "You can change the keys in Settings.", 16f, TextAlignmentOptions.TopLeft, UIFactory.TextMuted);
         hint.margin = new Vector4(0f, 6f, 0f, 0f);

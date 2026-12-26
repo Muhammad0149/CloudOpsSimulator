@@ -39,7 +39,24 @@ public class NetworkTelemetry : MonoBehaviour
     public float SessionTime { get; private set; } = 0f;
     public float PeakRPS { get; private set; } = 0f;
     public float TotalRevenueEarned { get; private set; } = 0f;
-    public float TotalUpkeepPaid { get; private set; } = 0f;
+    public float TotalUpkeepPaid => Costs[(int)CostType.Upkeep];
+
+    /// <summary>Money spent so far, per CostType. Undone purchases don't count.</summary>
+    public float[] Costs { get; private set; } = new float[CostTypes];
+
+    /// <summary>Money earned so far, per RequestType.</summary>
+    public float[] IncomeByType { get; private set; } = new float[RequestTypeInfo.All.Length];
+
+    /// <summary>Money from sold services. Not part of the revenue.</summary>
+    public float SalesIncome { get; private set; } = 0f;
+
+    /// <summary>The course of the game since the traffic started, for the metrics panel.</summary>
+    public MetricsHistory Metrics { get; } = new MetricsHistory();
+
+    /// <summary>Overloads the early warnings predicted, and how many of them really came.</summary>
+    [HideInInspector] public int OverloadsPredicted, PredictionsCameTrue;
+
+    private static readonly int CostTypes = System.Enum.GetValues(typeof(CostType)).Length;
 
     /// <summary>Human-readable reason of the most recent drop (for the HUD advisor).</summary>
     public string LastDropReason { get; private set; } = "";
@@ -55,7 +72,19 @@ public class NetworkTelemetry : MonoBehaviour
     private int _revenueBucketIndex = 0;
     public float RevenuePerMinute { get; private set; } = 0f;
     public float UpkeepPerMinute { get; private set; } = 0f;
-    public float NetIncomePerMinute => RevenuePerMinute - UpkeepPerMinute;
+
+    // Costs that come with the traffic: usage fees and attacks that got in (same 60s window)
+    private readonly float[] _feeBuckets = new float[60];
+    private float _feesThisSecond = 0f;
+    public float FeesPerMinute { get; private set; } = 0f;
+
+    /// <summary>What it costs to keep going: upkeep, usage fees and attacks, but nothing bought once.</summary>
+    public float RunningCostPerMinute => UpkeepPerMinute + FeesPerMinute;
+    public float NetIncomePerMinute => RevenuePerMinute - RunningCostPerMinute;
+
+    // Totals at the last history sample
+    private int _sampledServed, _sampledLost;
+    private float _responseSum;
 
     private int _requestsThisSecond = 0;
     private float _rpsTimer = 0f;
@@ -102,12 +131,16 @@ public class NetworkTelemetry : MonoBehaviour
             RpsHistory[_rpsHistoryIndex] = CurrentRPS;
             _rpsHistoryIndex = (_rpsHistoryIndex + 1) % RpsHistory.Length;
 
+            RecalculateUpkeep();
+            RecordSample(1f);
+
             _revenueBuckets[_revenueBucketIndex] = _revenueThisSecond;
+            _feeBuckets[_revenueBucketIndex] = _feesThisSecond;
             _revenueBucketIndex = (_revenueBucketIndex + 1) % _revenueBuckets.Length;
             _revenueThisSecond = 0f;
+            _feesThisSecond = 0f;
 
             RecalculateRevenue();
-            RecalculateUpkeep();
             CalculateGoodput();
         }
 
@@ -141,9 +174,11 @@ public class NetworkTelemetry : MonoBehaviour
 
     // ─── Money ───────────────────────────────────────
 
-    public void DeductCost(float amount)
+    public void DeductCost(float amount, CostType type)
     {
         Budget -= amount;
+        Costs[(int)type] += amount;
+        if (type == CostType.UsageFees || type == CostType.Attacks) _feesThisSecond += amount;
     }
 
     /// <summary>Income from operations (counts towards revenue stats).</summary>
@@ -154,10 +189,18 @@ public class NetworkTelemetry : MonoBehaviour
         _revenueThisSecond += amount;
     }
 
-    /// <summary>Money returned from selling/undoing (does NOT count as revenue).</summary>
-    public void Refund(float amount)
+    /// <summary>Takes back a purchase (undo): the full price returns, as if it had never been spent.</summary>
+    public void Refund(float amount, CostType type)
     {
         Budget += amount;
+        Costs[(int)type] -= amount;
+    }
+
+    /// <summary>Money from selling a service (does NOT count as revenue).</summary>
+    public void AddSale(float amount)
+    {
+        Budget += amount;
+        SalesIncome += amount;
     }
 
     public bool CanAfford(float amount) => Budget >= amount;
@@ -169,6 +212,8 @@ public class NetworkTelemetry : MonoBehaviour
         if (IsGameOver) return;
         IsGameOver = true;
         CalculateGoodput();
+        if (_rpsTimer > 0.001f) RecordSample(_rpsTimer);
+        Metrics.Finish(); // so the charts end with the defeat
         SaveManager.Instance?.OnGameOver();
         Debug.LogWarning($"[GAME OVER] {reason}");
         Time.timeScale = 0f; // Freeze simulation loop
@@ -182,11 +227,14 @@ public class NetworkTelemetry : MonoBehaviour
     }
 
     /// <summary>Registers a completed request and pays its reward. Returns the amount earned.</summary>
-    public float RegisterSuccess(RequestType type = RequestType.Static, float rewardMultiplier = 1f)
+    public float RegisterSuccess(RequestType type = RequestType.Static, float rewardMultiplier = 1f, float responseSeconds = 0f)
     {
         TotalRequestsSuccessful++;
+        SoundManager.Play(Sound.RequestServed);
+        _responseSum += responseSeconds;
         float reward = RequestTypeInfo.GetReward(type) * rewardMultiplier;
         AddRevenue(reward);
+        IncomeByType[(int)type] += reward;
         CampaignManager.Instance?.RegisterSuccess();
         return reward;
     }
@@ -194,6 +242,7 @@ public class NetworkTelemetry : MonoBehaviour
     public void RegisterDrop(RequestType type = RequestType.Static, string reason = "")
     {
         TotalRequestsDropped++;
+        SoundManager.Play(Sound.RequestDropped);
         ApplyReputationDelta(-ReputationDropPenalty);
         if (!string.IsNullOrEmpty(reason))
         {
@@ -216,8 +265,9 @@ public class NetworkTelemetry : MonoBehaviour
     public void RegisterBreach(BaseNode node, AttackType attack)
     {
         TotalBreaches++;
+        SoundManager.Play(Sound.AttackBreach);
         AttacksBreached[(int)attack]++;
-        Budget -= AttackTypeInfo.GetBreachCost(attack);
+        DeductCost(AttackTypeInfo.GetBreachCost(attack), CostType.Attacks);
         ApplyReputationDelta(-AttackTypeInfo.GetBreachReputation(attack));
         LastBreach = attack;
         LastBreachedNode = node.NodeName;
@@ -231,6 +281,7 @@ public class NetworkTelemetry : MonoBehaviour
     public void RegisterBlocked(AttackType attack)
     {
         TotalBlocked++;
+        SoundManager.Play(Sound.AttackBlocked);
         AttacksBlocked[(int)attack]++;
         CampaignManager.Instance?.RegisterBlock();
         // Intentionally no Budget/Reputation/Goodput impact — this is the
@@ -250,7 +301,13 @@ public class NetworkTelemetry : MonoBehaviour
         TotalRequestsThrottled = TotalRequestsParked = TotalBreaches = TotalBlocked = 0;
         System.Array.Clear(AttacksBlocked, 0, AttacksBlocked.Length);
         System.Array.Clear(AttacksBreached, 0, AttacksBreached.Length);
-        TotalRevenueEarned = TotalUpkeepPaid = 0f;
+        TotalRevenueEarned = SalesIncome = 0f;
+        System.Array.Clear(Costs, 0, Costs.Length);
+        System.Array.Clear(IncomeByType, 0, IncomeByType.Length);
+        Metrics.Clear();
+        _sampledServed = _sampledLost = 0;
+        _responseSum = 0f;
+        OverloadsPredicted = PredictionsCameTrue = 0;
         PeakRPS = CurrentRPS;
         Reputation = 100f;
         LastDropReason = LastBreachedNode = "";
@@ -267,10 +324,41 @@ public class NetworkTelemetry : MonoBehaviour
 
     private void RecalculateRevenue()
     {
-        float sum = 0f;
-        for (int i = 0; i < _revenueBuckets.Length; i++) sum += _revenueBuckets[i];
-        float window = Mathf.Clamp(SessionTime, 1f, 60f);
-        RevenuePerMinute = sum * (60f / window);
+        int window = Mathf.RoundToInt(Mathf.Clamp(SessionTime, 1f, 60f));
+        GetRecentRates(window, out float revenue, out float fees);
+        RevenuePerMinute = revenue;
+        FeesPerMinute = fees;
+    }
+
+    /// <summary>Income and traffic-related costs per minute, measured over the last few seconds (up to 60).</summary>
+    public void GetRecentRates(int seconds, out float revenue, out float fees)
+    {
+        revenue = fees = 0f;
+        for (int i = 1; i <= seconds; i++)
+        {
+            int slot = (_revenueBucketIndex - i + _revenueBuckets.Length) % _revenueBuckets.Length;
+            revenue += _revenueBuckets[slot];
+            fees += _feeBuckets[slot];
+        }
+        revenue *= 60f / seconds;
+        fees *= 60f / seconds;
+    }
+
+    private void RecordSample(float seconds)
+    {
+        if (WaveManager.Instance != null && !WaveManager.Instance.TrafficEnabled) return;
+
+        int lost = TotalRequestsDropped + TotalRequestsThrottled + TotalBreaches;
+        Metrics.Add(new MetricSample
+        {
+            Time = SessionTime, Seconds = seconds, Budget = Budget, Reputation = Reputation,
+            Earned = _revenueThisSecond, RunningCost = _feesThisSecond + UpkeepPerMinute * seconds / 60f,
+            Served = TotalRequestsSuccessful - _sampledServed, Lost = lost - _sampledLost, ResponseSum = _responseSum,
+            Wave = WaveManager.Instance != null ? WaveManager.Instance.CurrentWave : 0
+        });
+        _sampledServed = TotalRequestsSuccessful;
+        _sampledLost = lost;
+        _responseSum = 0f;
     }
 
     private void RecalculateUpkeep()
@@ -290,9 +378,7 @@ public class NetworkTelemetry : MonoBehaviour
         if (WaveManager.Instance != null && !WaveManager.Instance.TrafficEnabled) return;
 
         RecalculateUpkeep();
-        float amount = UpkeepPerMinute * (NodeUpkeepInterval / 60f);
-        Budget -= amount;
-        TotalUpkeepPaid += amount;
+        DeductCost(UpkeepPerMinute * (NodeUpkeepInterval / 60f), CostType.Upkeep);
     }
 
     // ─── Saving ──────────────────────────────────────
@@ -306,7 +392,11 @@ public class NetworkTelemetry : MonoBehaviour
         LastDropReason = LastDropReason, LastBreachedNode = LastBreachedNode, LastBreach = LastBreach,
         AttacksBlocked = (int[])AttacksBlocked.Clone(), AttacksBreached = (int[])AttacksBreached.Clone(),
         RpsHistory = Unroll(RpsHistory, _rpsHistoryIndex),
-        RevenueBuckets = Unroll(_revenueBuckets, _revenueBucketIndex)
+        RevenueBuckets = Unroll(_revenueBuckets, _revenueBucketIndex),
+        FeeBuckets = Unroll(_feeBuckets, _revenueBucketIndex),
+        Costs = (float[])Costs.Clone(), IncomeByType = (float[])IncomeByType.Clone(), Sales = SalesIncome,
+        Samples = new System.Collections.Generic.List<MetricSample>(Metrics.Samples),
+        OverloadsPredicted = OverloadsPredicted, PredictionsCameTrue = PredictionsCameTrue
     };
 
     public void RestoreState(TelemetryState s)
@@ -324,7 +414,15 @@ public class NetworkTelemetry : MonoBehaviour
         SessionTime = s.SessionTime;
         PeakRPS = s.PeakRps;
         TotalRevenueEarned = s.Revenue;
-        TotalUpkeepPaid = s.UpkeepPaid;
+        System.Array.Copy(s.Costs, Costs, Mathf.Min(s.Costs.Length, Costs.Length));
+        Costs[(int)CostType.Upkeep] = s.UpkeepPaid; // the only cost that older files have
+        System.Array.Copy(s.IncomeByType, IncomeByType, Mathf.Min(s.IncomeByType.Length, IncomeByType.Length));
+        SalesIncome = s.Sales;
+        Metrics.Restore(s.Samples);
+        OverloadsPredicted = s.OverloadsPredicted;
+        PredictionsCameTrue = s.PredictionsCameTrue;
+        _sampledServed = s.Successful;
+        _sampledLost = s.Dropped + s.Throttled + s.Breaches;
         LastDropReason = s.LastDropReason;
         LastBreachedNode = s.LastBreachedNode;
         LastBreach = s.LastBreach;
@@ -334,6 +432,7 @@ public class NetworkTelemetry : MonoBehaviour
         // Both ring buffers continue at slot 0, which holds the oldest value.
         System.Array.Copy(s.RpsHistory, RpsHistory, Mathf.Min(s.RpsHistory.Length, RpsHistory.Length));
         System.Array.Copy(s.RevenueBuckets, _revenueBuckets, Mathf.Min(s.RevenueBuckets.Length, _revenueBuckets.Length));
+        System.Array.Copy(s.FeeBuckets, _feeBuckets, Mathf.Min(s.FeeBuckets.Length, _feeBuckets.Length));
         _rpsHistoryIndex = 0;
         _revenueBucketIndex = 0;
         CurrentRPS = RpsHistory[RpsHistoryIndex];

@@ -7,9 +7,8 @@ using UnityEngine.UI;
 /// Display, audio and accessibility settings. Values are stored in PlayerPrefs and applied when the game starts.
 /// Unity itself remembers the resolution and full-screen mode.
 ///
-/// Audio: MasterVolume already applies to every sound. When music and effects are added, multiply
-/// each AudioSource's volume by <see cref="MusicVolume"/> or <see cref="EffectsVolume"/> and
-/// update it on <see cref="Changed"/>.
+/// Audio: MasterVolume applies to everything that is heard. <see cref="SoundManager"/> applies
+/// <see cref="MusicVolume"/> and <see cref="EffectsVolume"/>.
 /// </summary>
 public static class GameSettings
 {

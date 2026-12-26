@@ -46,6 +46,10 @@ public class WaveManager : MonoBehaviour
     /// <summary>Traffic multiplier for this wave (1.0 = wave 1).</summary>
     public float DifficultyMultiplier => 1f + (Mathf.Max(0, CurrentWave - 1) * GrowthPerWave);
 
+    /// <summary>What the next wave multiplies the traffic by, compared to this one (1 = no growth).</summary>
+    public float NextWaveGrowth =>
+        EscalationEnabled && TrafficEnabled ? (DifficultyMultiplier + GrowthPerWave) / DifficultyMultiplier : 1f;
+
     private float GrowthPerWave => SandboxRules.Active ? SandboxRules.Current.GrowthPerWave : RpsMultiplierPerWave;
 
     // Survival starts with attacks a Firewall can handle. The others join later.
@@ -75,6 +79,8 @@ public class WaveManager : MonoBehaviour
         if (IncidentManager.Instance == null) gameObject.AddComponent<IncidentManager>();
 
         if (SaveManager.Instance == null) gameObject.AddComponent<SaveManager>();
+
+        if (EarlyWarnings.Instance == null) gameObject.AddComponent<EarlyWarnings>();
 
         // Bigger campaign levels give more time to build.
         CampaignManager cm = CampaignManager.Instance;
@@ -120,7 +126,7 @@ public class WaveManager : MonoBehaviour
         if (_graceComplete) return;
         if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowStartTraffic)
         {
-            HUDManager.Instance?.ShowAlert("Tutorial: finish building the network first — follow the card on the left.", AlertType.Info);
+            HUDManager.Instance?.ShowError("Tutorial: finish building the network first — follow the card on the left.", AlertType.Info);
             return;
         }
         _graceTimer = GracePeriodSeconds;

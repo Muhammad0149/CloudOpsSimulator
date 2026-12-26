@@ -66,7 +66,7 @@ public class ServerlessNode : BaseNode
 
     private void FinishRequestExecution(NetworkRequest req)
     {
-        NetworkTelemetry.Instance?.DeductCost(ExecutionCostPerRequest);
+        NetworkTelemetry.Instance?.DeductCost(ExecutionCostPerRequest, CostType.UsageFees);
 
         if (ValidOutputCount > 0 && TryDeliver(req, out _, out _)) return;
 

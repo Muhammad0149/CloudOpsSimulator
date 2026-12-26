@@ -170,25 +170,27 @@ public class NodePlacementManager : MonoBehaviour
 
         if (CampaignManager.Instance != null && !CampaignManager.Instance.IsNodeAllowed(index))
         {
-            HUDManager.Instance?.ShowAlert($"{GetNodeNameByIndex(index)} is locked in this scenario", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"{GetNodeNameByIndex(index)} is locked in this scenario", AlertType.Warning);
             return;
         }
 
         if (_armedIndex == index)
         {
+            SoundManager.Play(Sound.UiBack);
             CancelPlacement();
             return;
         }
 
         if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowArm(index, out string tutorialReason))
         {
-            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            HUDManager.Instance?.ShowError(tutorialReason, AlertType.Info);
             return;
         }
 
         ClearSelection();
         HideContextMenu();
 
+        SoundManager.Play(Sound.UiClick);
         _armedIndex = index;
         _armedPrefab = GetPrefabByIndex(index);
 
@@ -243,7 +245,8 @@ public class NodePlacementManager : MonoBehaviour
         {
             bool hadSomething = _armedIndex >= 0 || _selectedSourceNode != null || _contextMenu != null;
             CancelAll();
-            if (!hadSomething) HUDManager.Instance?.TogglePauseMenu();
+            if (hadSomething) SoundManager.Play(Sound.UiBack);
+            else HUDManager.Instance?.TogglePauseMenu();
         }
     }
 
@@ -274,6 +277,7 @@ public class NodePlacementManager : MonoBehaviour
                     return;
                 }
             }
+            if (_armedIndex >= 0 || _selectedSourceNode != null) SoundManager.Play(Sound.UiBack);
             CancelAll();
             return;
         }
@@ -380,26 +384,26 @@ public class NodePlacementManager : MonoBehaviour
     {
         if (hitNode != null)
         {
-            HUDManager.Instance?.ShowAlert("Cannot place on top of another node", AlertType.Warning);
+            HUDManager.Instance?.ShowError("Cannot place on top of another node", AlertType.Warning);
             return;
         }
 
         Vector3 targetPos = SnapToGrid(hit.point);
         if (TutorialManager.Instance != null && !TutorialManager.Instance.AdjustPlacement(_armedIndex, ref targetPos, out string tutorialReason))
         {
-            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            HUDManager.Instance?.ShowError(tutorialReason, AlertType.Info);
             return;
         }
         if (IsPositionOccupied(targetPos))
         {
-            HUDManager.Instance?.ShowAlert("Too close to another node", AlertType.Warning);
+            HUDManager.Instance?.ShowError("Too close to another node", AlertType.Warning);
             return;
         }
 
         float cost = GetCostForIndex(_armedIndex);
         if (NetworkTelemetry.Instance != null && NetworkTelemetry.Instance.Budget < cost)
         {
-            HUDManager.Instance?.ShowAlert($"Insufficient budget — {GetNodeNameByIndex(_armedIndex)} costs ${cost:N0}", AlertType.Danger);
+            HUDManager.Instance?.ShowError($"Insufficient budget — {GetNodeNameByIndex(_armedIndex)} costs ${cost:N0}", AlertType.Danger);
             return;
         }
 
@@ -409,7 +413,7 @@ public class NodePlacementManager : MonoBehaviour
         if (spawnedNode != null)
         {
             spawnedNode.PurchaseCost = cost;
-            NetworkTelemetry.Instance?.DeductCost(cost);
+            NetworkTelemetry.Instance?.DeductCost(cost, CostType.Building);
             UndoManager.Instance?.RecordPlacement(spawnedObj, cost);
 
             if (cost > 0f)
@@ -419,6 +423,7 @@ public class NodePlacementManager : MonoBehaviour
                 WaveManager.Instance?.ApplyTo(gen);
         }
 
+        SoundManager.Play(Sound.NodePlace);
         Debug.Log($"[PLACEMENT] Deployed {spawnedObj.name} at {targetPos} for ${cost:N0}.");
         HUDManager.Instance?.NotifyTopologyChanged();
 
@@ -446,18 +451,19 @@ public class NodePlacementManager : MonoBehaviour
     {
         if (TutorialManager.Instance != null && !TutorialManager.Instance.AllowWire(source, target, out string tutorialReason))
         {
-            HUDManager.Instance?.ShowAlert(tutorialReason, AlertType.Info);
+            HUDManager.Instance?.ShowError(tutorialReason, AlertType.Info);
             return false;
         }
 
         if (!ValidateConnection(source, target, out string reason))
         {
-            HUDManager.Instance?.ShowAlert(reason, AlertType.Danger);
+            HUDManager.Instance?.ShowError(reason, AlertType.Danger);
             if (target != null) VFXManager.Instance?.SpawnFloatingText(target.transform.position, "INVALID", UIFactory.Rose, true);
             return false;
         }
 
         source.ConnectTo(target);
+        SoundManager.Play(Sound.CableConnect);
         UndoManager.Instance?.RecordWire(source, target);
         Debug.Log($"[WIRING] Connected {source.NodeName} -> {target.NodeName}");
         HUDManager.Instance?.NotifyTopologyChanged();
@@ -488,12 +494,12 @@ public class NodePlacementManager : MonoBehaviour
         if (im == null || !im.IncidentsEnabled) return;
         if (_selectedSourceNode == null)
         {
-            HUDManager.Instance?.ShowAlert($"Select a damaged node first, then press {GameKeys.Label(GameAction.Repair)}", AlertType.Info);
+            HUDManager.Instance?.ShowError($"Select a damaged node first, then press {GameKeys.Label(GameAction.Repair)}", AlertType.Info);
             return;
         }
         if (im.TryFixNode(_selectedSourceNode)) return;
         if (!_selectedSourceNode.NeedsRepair && !_selectedSourceNode.IsRepairing && im.FindOpenCableIncident(_selectedSourceNode) == null)
-            HUDManager.Instance?.ShowAlert($"{_selectedSourceNode.NodeName} doesn't need a repair", AlertType.Info);
+            HUDManager.Instance?.ShowError($"{_selectedSourceNode.NodeName} doesn't need a repair", AlertType.Info);
     }
 
     public void UpgradeSelectedNode()
@@ -506,7 +512,7 @@ public class NodePlacementManager : MonoBehaviour
         if (_selectedSourceNode == null) return;
         BaseNode nodeToSell = _selectedSourceNode;
         ClearSelection();
-        nodeToSell.Decommission();
+        nodeToSell.Sell();
         HUDManager.Instance?.NotifyTopologyChanged();
     }
 
@@ -897,7 +903,7 @@ public class NodePlacementManager : MonoBehaviour
         AddContextButton(sellLabel, new Color(0.38f, 0.10f, 0.14f), () =>
         {
             NotifyNodeRemoved(node);
-            node.Decommission();
+            node.Sell();
             HUDManager.Instance?.NotifyTopologyChanged();
             HideContextMenu();
         });

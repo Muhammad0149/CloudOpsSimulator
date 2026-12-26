@@ -39,7 +39,9 @@ This page shows which principles of human-computer interaction (HCI) the game fo
 - Each service has a bar for how full its queue is. Cables change colour before a service fails.
 - Changing scenes shows what is loading, so a click never seems to do nothing.
 - "Autosaved" appears under the game's name after every autosave.
+- The finances & metrics panel (`M`) shows how money and performance developed over the whole game.
 - Saving, deleting and changing a key are confirmed in words on the same screen.
+- Every action has a sound, and a refused action sounds different from one that worked.
 
 ![The game with status bar, traffic legend and node inspector](HCI/game.jpg)
 
@@ -72,6 +74,7 @@ This page shows which principles of human-computer interaction (HCI) the game fo
 
 - The game asks before anything is lost, and says what: restarting or leaving a level, overwriting, loading or deleting a save, starting over an autosave, resetting all keys.
 - It does **not** ask when nothing is lost, for example when leaving a Survival game that has just saved itself. Too many questions teach people to click without reading.
+- Early warnings say what will break and in how many seconds, with a button that prevents it.
 - The placement preview is green where building is allowed and red where it is not.
 - Services that a level does not allow are marked LOCKED, and locked levels say how to open them.
 
@@ -169,7 +172,7 @@ This page shows which principles of human-computer interaction (HCI) the game fo
 - It has not been tested with real users yet. A short test with five people would be the next step.
 - Building the network needs a mouse. Only the menus work entirely by keyboard.
 - Selling a service can't be undone.
-- The game has no sound, so all feedback is visual.
+- Not every event has a sound of its own. Nothing is told by sound alone, though: everything heard is also shown.
 
 ## Where it is in the code
 

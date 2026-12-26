@@ -328,12 +328,12 @@ public class IncidentManager : MonoBehaviour
     {
         if (WaveManager.Instance != null && !WaveManager.Instance.TrafficEnabled)
         {
-            HUDManager.Instance?.ShowAlert("Start the traffic first, then break something", AlertType.Info);
+            HUDManager.Instance?.ShowError("Start the traffic first, then break something", AlertType.Info);
             return;
         }
         if (type == IncidentType.NodeFailure ? TriggerCrash(-1) != null : Trigger(type, 3f)) return;
 
-        HUDManager.Instance?.ShowAlert(type switch
+        HUDManager.Instance?.ShowError(type switch
         {
             IncidentType.CableCut => "No cable available to cut",
             IncidentType.MemoryLeak => "No healthy node available for a memory leak",
@@ -384,7 +384,8 @@ public class IncidentManager : MonoBehaviour
              : type == IncidentType.DdosBurst ? SandboxRules.Current.DdosStrength : 0f;
     }
 
-    private float GetEventSeconds(IncidentType type) =>
+    /// <summary>How long a traffic spike or DDoS burst lasts.</summary>
+    public float GetEventSeconds(IncidentType type) =>
         SandboxRules.Active ? SandboxRules.Current.EventSeconds : type == IncidentType.TrafficSpike ? SpikeSeconds : DdosSeconds;
 
     private static string WarningMessage(Incident inc, float seconds) => inc.Type switch
@@ -677,12 +678,13 @@ public class IncidentManager : MonoBehaviour
         NetworkTelemetry t = NetworkTelemetry.Instance;
         if (t != null && !t.CanAfford(SpliceCost))
         {
-            HUDManager.Instance?.ShowAlert($"Need ${SpliceCost:N0} to splice {inc.TargetName}", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"Need ${SpliceCost:N0} to splice {inc.TargetName}", AlertType.Warning);
             return false;
         }
-        t?.DeductCost(SpliceCost);
+        t?.DeductCost(SpliceCost, CostType.Repairs);
         MarkNoticed(inc);
         inc.FixDoneAt = Now + SpliceSeconds;
+        SoundManager.Play(Sound.NodeRepair);
         VFXManager.Instance?.SpawnFloatingText(GetPosition(inc), $"SPLICING -${SpliceCost:N0}", UIFactory.Amber);
         return true;
     }

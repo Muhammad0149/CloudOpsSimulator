@@ -149,7 +149,7 @@ public class AutoScaler : MonoBehaviour
             return false;
         }
 
-        NetworkTelemetry.Instance?.DeductCost(ReplicaCost);
+        NetworkTelemetry.Instance?.DeductCost(ReplicaCost, CostType.AutoScaling);
 
         int replicaNumber = _spawnedReplicas.Count + 2;
         GameObject replicaObj = Instantiate(gameObject, spawnPos, transform.rotation);

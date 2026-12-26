@@ -35,6 +35,12 @@ public class TelemetryState
     public int[] AttacksBlocked = new int[0], AttacksBreached = new int[0]; // per AttackType
     public float[] RpsHistory = new float[0];     // oldest first
     public float[] RevenueBuckets = new float[0]; // oldest first
+    public float[] FeeBuckets = new float[0];     // oldest first
+    public float[] Costs = new float[0];          // per CostType
+    public float[] IncomeByType = new float[0];   // per RequestType
+    public float Sales;
+    public List<MetricSample> Samples = new List<MetricSample>(); // oldest first
+    public int OverloadsPredicted, PredictionsCameTrue;
 }
 
 [Serializable]

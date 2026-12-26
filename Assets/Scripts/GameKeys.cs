@@ -9,7 +9,7 @@ using UnityEngine.InputSystem.Controls;
 public enum GameAction
 {
     PanUp, PanDown, PanLeft, PanRight, Modifier, FitView,
-    Pause, SpeedUp, SpeedDown, Repair, Sell, Undo, Report, Help,
+    Pause, SpeedUp, SpeedDown, Repair, Sell, Undo, Report, Metrics, Help,
     Build0, Build1, Build2, Build3, Build4, Build5, Build6, Build7, Build8,
     Build9, Build10, Build11, Build12, Build13, Build14, Build15, Build16
 }
@@ -70,14 +70,31 @@ public static class GameKeys
         Set(GameAction.Sell, "Sell selected", Key.Delete, Key.Backspace);
         Set(GameAction.Undo, "Undo (with Ctrl)", Key.Z);
         Set(GameAction.Report, "Incident report", Key.L);
+        Set(GameAction.Metrics, "Finances & metrics", Key.M);
         Set(GameAction.Help, "Guide", Key.H, Key.F1);
         for (int i = 0; i < BuildDefaults.Length; i++)
             Set(Build(i), NodePlacementManager.GetServiceName(i), BuildDefaults[i]);
 
+        var chosen = new bool[ActionCount];
         for (int i = 0; i < ActionCount; i++)
         {
             string stored = PlayerPrefs.GetString(PrefKey(i), "");
-            if (Enum.TryParse(stored, out Key key) && !IsReserved(key)) _bindings[i].Current = key;
+            if (!Enum.TryParse(stored, out Key key) || IsReserved(key)) continue;
+            _bindings[i].Current = key;
+            chosen[i] = true;
+        }
+
+        // The player gave this key another job before the action existed: the action takes a free one.
+        for (int i = 0; i < ActionCount; i++)
+        {
+            int owner = FindOwner(_bindings[i].Current, (GameAction)i);
+            if (chosen[i] || owner < 0 || !chosen[owner]) continue;
+            for (Key key = Key.A; key <= Key.Z; key++)
+            {
+                if (key == GetDefault(GameAction.Undo) || FindOwner(key, (GameAction)i) >= 0) continue;
+                _bindings[i].Current = key;
+                break;
+            }
         }
 
         // A hand-edited or half-written set could give one key two jobs: start clean instead.
@@ -89,6 +106,8 @@ public static class GameKeys
             break;
         }
     }
+
+    private static Key GetDefault(GameAction action) => _bindings[(int)action].Default;
 
     private static void Set(GameAction action, string name, Key key, Key alternate = Key.None) =>
         _bindings[(int)action] = new Binding { Name = name, Default = key, Current = key, Alternate = alternate };

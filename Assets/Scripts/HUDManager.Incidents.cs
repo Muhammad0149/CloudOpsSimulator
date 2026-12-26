@@ -99,6 +99,7 @@ public partial class HUDManager
         Navigation nav = locate.navigation;
         nav.mode = Navigation.Mode.None;
         locate.navigation = nav;
+        UIFactory.AddClickSound(locate);
         locate.onClick.AddListener(() => LocateIncident(row.Incident));
 
         row.Stripe = UIFactory.CreatePanel(bg.transform, "Stripe", UIFactory.Rose, false, false);

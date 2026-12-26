@@ -330,8 +330,11 @@ public class SettingsView : MonoBehaviour
         RectTransform rows = StartColumn(12f);
         AddSlider(rows, "Master volume", "Everything you hear.", 0f, 1f, GameSettings.MasterVolume, v => GameSettings.MasterVolume = v);
         AddSlider(rows, "Music", "Background music.", 0f, 1f, GameSettings.MusicVolume, v => GameSettings.MusicVolume = v);
-        AddSlider(rows, "Sound effects", "Alerts, clicks and events.", 0f, 1f, GameSettings.EffectsVolume, v => GameSettings.EffectsVolume = v);
-        AddNote(rows, $"<color={UIFactory.HexWarn}>The game has no sound yet.</color> Your choices are saved and will apply once it does.");
+        AddSlider(rows, "Sound effects", "Alerts, clicks and events.", 0f, 1f, GameSettings.EffectsVolume, v =>
+        {
+            GameSettings.EffectsVolume = v;
+            SoundManager.Play(Sound.NodePlace); // so the choice can be heard
+        });
     }
 
     // ─── Controls ────────────────────────────────────

@@ -69,6 +69,7 @@ public class ConfirmDialog : MonoBehaviour
     /// <summary>The safe answer: closes the question without doing anything.</summary>
     public void Cancel()
     {
+        SoundManager.Play(Sound.UiBack);
         Close();
         _onCancel?.Invoke();
     }

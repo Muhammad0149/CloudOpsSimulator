@@ -442,7 +442,9 @@ public class MainMenuManager : MonoBehaviour
 
     private void CloseSaves()
     {
-        if (_savesModal != null) Destroy(_savesModal);
+        if (_savesModal == null) return;
+        SoundManager.Play(Sound.UiBack);
+        Destroy(_savesModal);
         _savesModal = null;
     }
 
@@ -451,12 +453,14 @@ public class MainMenuManager : MonoBehaviour
     public void ShowLevelSelect(bool show)
     {
         if (_levelSelectModal == null) return;
+        if (!show && _levelSelectModal.activeSelf) SoundManager.Play(Sound.UiBack);
         _levelSelectModal.SetActive(show);
         if (show) _levelSelectModal.transform.SetAsLastSibling();
     }
 
     public void ShowGuide(bool show)
     {
+        if (!show && _guideModal != null) SoundManager.Play(Sound.UiBack);
         if (_guideModal != null) Destroy(_guideModal);
         _guideModal = null;
         if (!show) return;
@@ -465,6 +469,7 @@ public class MainMenuManager : MonoBehaviour
 
     public void ShowSettings(bool show)
     {
+        if (!show && _settingsModal != null) SoundManager.Play(Sound.UiBack);
         if (_settingsModal != null) Destroy(_settingsModal);
         _settingsModal = null;
         _settings = null;

@@ -58,6 +58,12 @@ public abstract partial class BaseNode : MonoBehaviour
     public int TotalBlocked { get; private set; }
     public int TotalBreaches { get; private set; }
 
+    /// <summary>Requests that arrived here since the scene was loaded, including those a full queue turned away.</summary>
+    public int TotalReceived { get; private set; }
+
+    /// <summary>One upgrade makes a node this much faster.</summary>
+    public const float UpgradeSpeedFactor = 1.4f;
+
     // ─── Type Metadata (override per node) ───────────
     public virtual NodeCategory Category => NodeCategory.Compute;
 
@@ -441,23 +447,24 @@ public abstract partial class BaseNode : MonoBehaviour
         if (!CanUpgrade) return false;
         if (IsFailed)
         {
-            HUDManager.Instance?.ShowAlert($"{NodeName} is offline — repair it before upgrading", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"{NodeName} is offline — repair it before upgrading", AlertType.Warning);
             return false;
         }
         float cost = UpgradeCost;
         if (NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.Budget < cost)
         {
-            HUDManager.Instance?.ShowAlert($"Need ${cost:N0} to upgrade {NodeName}", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"Need ${cost:N0} to upgrade {NodeName}", AlertType.Warning);
             return false;
         }
 
         UndoManager.Instance?.RecordUpgrade(this, cost, Tier, MaxQueueCapacity, ProcessingRatePerSecond);
 
-        NetworkTelemetry.Instance.DeductCost(cost);
+        NetworkTelemetry.Instance.DeductCost(cost, CostType.Upgrades);
         Tier++;
         MaxQueueCapacity = Mathf.RoundToInt(MaxQueueCapacity * 1.5f);
-        ProcessingRatePerSecond = Mathf.Round((ProcessingRatePerSecond * 1.4f) * 10f) / 10f;
+        ProcessingRatePerSecond = Mathf.Round((ProcessingRatePerSecond * UpgradeSpeedFactor) * 10f) / 10f;
 
+        SoundManager.Play(Sound.NodeUpgrade);
         StartCoroutine(AnimateUpgradePulse());
         RefreshLabel();
         VFXManager.Instance?.SpawnFloatingText(transform.position, $"UPGRADED T{Tier}", new Color(0.98f, 0.80f, 0.08f));
@@ -480,12 +487,19 @@ public abstract partial class BaseNode : MonoBehaviour
         transform.localScale = _baseScale;
     }
 
+    /// <summary>The player sells this node.</summary>
+    public void Sell()
+    {
+        SoundManager.Play(SellRefund > 0f ? Sound.NodeSell : Sound.UiBack);
+        Decommission();
+    }
+
     public virtual void Decommission()
     {
         float refund = SellRefund;
         if (refund > 0f)
         {
-            NetworkTelemetry.Instance?.Refund(refund);
+            NetworkTelemetry.Instance?.AddSale(refund);
             VFXManager.Instance?.SpawnFloatingText(transform.position, $"SOLD +${refund:N0}", new Color(0.6f, 0.75f, 0.95f));
         }
         Debug.Log($"[DECOMMISSION] Removed {NodeName} (T{Tier}) for +${refund:N0} refund.");
@@ -644,8 +658,14 @@ public abstract partial class BaseNode : MonoBehaviour
 
     public virtual bool ReceiveRequest(NetworkRequest req)
     {
-        if (IsFailed || IncomingQueue.Count >= MaxQueueCapacity) return false;
+        if (IsFailed) return false;
+        if (IncomingQueue.Count >= MaxQueueCapacity)
+        {
+            _lastRefusedAt = Time.time;
+            return false;
+        }
         IncomingQueue.Enqueue(req);
+        TotalReceived++;
         return true;
     }
 
@@ -941,6 +961,7 @@ public abstract partial class BaseNode : MonoBehaviour
                 return true;
             }
         }
+        tier[start].TotalReceived++; // nobody had room: it belongs to the load of the one whose turn it was
         return false;
     }
 
@@ -975,7 +996,7 @@ public abstract partial class BaseNode : MonoBehaviour
         }
 
         float reward = NetworkTelemetry.Instance != null
-            ? NetworkTelemetry.Instance.RegisterSuccess(req.Type, rewardMultiplier)
+            ? NetworkTelemetry.Instance.RegisterSuccess(req.Type, rewardMultiplier, req.Age)
             : 0f;
 
         LogVerbose($"[SUCCESS] {req.Id} ({req.Type}) completed at {NodeName} (+${reward:F2}).");

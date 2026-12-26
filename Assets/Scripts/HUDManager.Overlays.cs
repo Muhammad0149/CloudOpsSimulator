@@ -37,7 +37,7 @@ public partial class HUDManager
 
     /// <summary>True while any modal screen is visible.</summary>
     public bool IsModalOpen =>
-        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsActive(_reportModal) || IsActive(_savesModal) || IsActive(_settingsModal) || ConfirmDialog.IsOpen || IsEndScreenShown;
+        IsActive(_pauseModal) || IsActive(_helpModal) || IsActive(_briefingModal) || IsActive(_reportModal) || IsActive(_savesModal) || IsActive(_settingsModal) || IsActive(_metricsModal) || ConfirmDialog.IsOpen || IsEndScreenShown;
 
     public bool IsEndScreenShown => IsActive(_gameOverModal) || IsActive(_victoryModal);
 
@@ -51,7 +51,7 @@ public partial class HUDManager
         escape = "cancel";
         if (ConfirmDialog.IsOpen) return ConfirmDialog.Current.transform;
         escape = "back";
-        foreach (GameObject modal in new[] { _reportModal, _savesModal, _settingsModal, _helpModal })
+        foreach (GameObject modal in new[] { _metricsModal, _reportModal, _savesModal, _settingsModal, _helpModal })
             if (IsActive(modal)) return modal.transform;
         escape = "begin";
         if (IsActive(_briefingModal)) return _briefingModal.transform;
@@ -75,6 +75,7 @@ public partial class HUDManager
         CreateGameOverModal(root);
         CreateVictoryModal(root);
         CreateReportModal(root);
+        CreateMetricsModal(root);
         CreateSavesModal(root);
         CreateSettingsModal(root);
     }
@@ -168,6 +169,7 @@ public partial class HUDManager
     private void CloseModal(GameObject modal)
     {
         if (modal == null || !modal.activeSelf) return;
+        SoundManager.Play(Sound.UiBack);
         modal.SetActive(false);
         _modalChangedFrame = Time.frameCount;
 
@@ -189,7 +191,12 @@ public partial class HUDManager
             return;
         }
 
-        // The report can sit on top of an end screen, so it is handled first.
+        // These two can sit on top of an end screen, so they are handled first.
+        if (IsActive(_metricsModal))
+        {
+            if (kb.escapeKey.wasPressedThisFrame || GameKeys.Down(GameAction.Metrics)) CloseMetrics();
+            return;
+        }
         if (IsActive(_reportModal))
         {
             if (kb.escapeKey.wasPressedThisFrame || GameKeys.Down(GameAction.Report)) CloseReport();
@@ -209,13 +216,23 @@ public partial class HUDManager
 
         if (GameKeys.Down(GameAction.Report))
         {
+            SoundManager.Play(Sound.UiClick);
             ToggleReport();
+            return;
+        }
+
+        if (GameKeys.Down(GameAction.Metrics))
+        {
+            SoundManager.Play(Sound.UiClick);
+            ToggleMetrics();
             return;
         }
 
         if (GameKeys.Down(GameAction.Help))
         {
-            if (!IsActive(_briefingModal)) ToggleHelp();
+            if (IsActive(_briefingModal)) return;
+            SoundManager.Play(Sound.UiClick);
+            ToggleHelp();
             return;
         }
 
@@ -231,7 +248,11 @@ public partial class HUDManager
     {
         if (IsEndScreenShown || _modalChangedFrame == Time.frameCount) return;
         if (IsActive(_pauseModal)) CloseModal(_pauseModal);
-        else if (!IsModalOpen) OpenModal(_pauseModal);
+        else if (!IsModalOpen)
+        {
+            SoundManager.Play(Sound.UiClick);
+            OpenModal(_pauseModal);
+        }
     }
 
     public void ToggleHelp()
@@ -252,6 +273,7 @@ public partial class HUDManager
         PlayerPrefs.SetInt(SeenHelpKey, 1);
         if (_helpOpenedFromPause)
         {
+            SoundManager.Play(Sound.UiBack);
             _helpModal.SetActive(false);
             _pauseModal.SetActive(true);
             _pauseModal.transform.SetAsLastSibling();
@@ -293,6 +315,7 @@ public partial class HUDManager
         if (_trafficCard != null) _trafficCard.SetActive(visible);
         if (_incidentCard != null && !visible) _incidentCard.SetActive(false); // UpdateIncidentCard shows it
         if (_sandboxCard != null) _sandboxCard.SetActive(visible);
+        if (_warningCard != null && !visible) _warningCard.SetActive(false); // UpdateWarningCard shows it
         if (_alertStack != null) _alertStack.gameObject.SetActive(visible);
         if (!visible)
         {
@@ -351,6 +374,7 @@ public partial class HUDManager
 
         AddMenuButton(card, "RESUME", UIFactory.ButtonPrimary, () => CloseModal(_pauseModal), () => "Esc");
         AddMenuButton(card, "GUIDE", new Color(0.08f, 0.22f, 0.40f, 1f), () => ToggleHelp(), () => GameKeys.Label(GameAction.Help));
+        AddMenuButton(card, "FINANCES & METRICS", new Color(0.08f, 0.22f, 0.40f, 1f), ToggleMetrics, () => GameKeys.Label(GameAction.Metrics));
         CampaignManager cmp = CampaignManager.Instance;
         if (cmp == null || !cmp.IsCampaign || cmp.CurrentLevel.EnableIncidents)
             AddMenuButton(card, "INCIDENT REPORT", new Color(0.08f, 0.22f, 0.40f, 1f), ToggleReport, () => GameKeys.Label(GameAction.Report));
@@ -502,7 +526,7 @@ public partial class HUDManager
 
     private void CreateGameOverModal(Transform root)
     {
-        RectTransform card = CreateModal(root, "GameOverModal", 620f, out _gameOverModal, new Color(UIFactory.Rose.r, UIFactory.Rose.g, UIFactory.Rose.b, 0.6f));
+        RectTransform card = CreateModal(root, "GameOverModal", 760f, out _gameOverModal, new Color(UIFactory.Rose.r, UIFactory.Rose.g, UIFactory.Rose.b, 0.6f));
 
         _gameOverTitle = ModalText(card, "Title", "", 32f);
         _gameOverReason = ModalText(card, "Reason", "", 16f, TextAlignmentOptions.Center, new Color(0.99f, 0.65f, 0.65f));
@@ -514,6 +538,7 @@ public partial class HUDManager
         RectTransform row = ModalButtonRow(card, 50f);
         _gameOverRetryBtn = UIFactory.CreateButton(row, "Retry", "TRY AGAIN", UIFactory.ButtonSelected, RestartScene, 16f);
         _gameOverReportBtn = UIFactory.CreateButton(row, "Report", "INCIDENT REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 16f);
+        UIFactory.CreateButton(row, "OpenMetrics", "METRICS", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleMetrics, 16f);
         UIFactory.CreateButton(row, "Menu", "MAIN MENU", new Color(0.30f, 0.10f, 0.14f, 1f), GoToMainMenu, 16f);
     }
 
@@ -523,6 +548,7 @@ public partial class HUDManager
         if (_gameOverModal == null) return;
 
         CloseAllModalsImmediate();
+        SoundManager.Play(Sound.GameOver);
         SetGameplayHudVisible(false);
         NodePlacementManager.Instance?.CancelAll();
         Time.timeScale = 0f;
@@ -611,6 +637,7 @@ public partial class HUDManager
         CampaignManager cmv = CampaignManager.Instance;
         if (cmv != null && cmv.IsCampaign && cmv.CurrentLevel.EnableIncidents)
             UIFactory.CreateButton(row, "Report", "REPORT", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleReport, 15f);
+        UIFactory.CreateButton(row, "OpenMetrics", "METRICS", new Color(0.10f, 0.16f, 0.28f, 1f), ToggleMetrics, 15f);
         _victoryNextBtn = UIFactory.CreateButton(row, "Next", "NEXT LEVEL ►", UIFactory.ButtonPrimary, () =>
         {
             Time.timeScale = 1f;
@@ -626,6 +653,7 @@ public partial class HUDManager
         if (_victoryModal == null) return;
 
         CloseAllModalsImmediate();
+        SoundManager.Play(Sound.LevelWon);
         SetGameplayHudVisible(false);
         NodePlacementManager.Instance?.CancelAll();
         Time.timeScale = 0f;
@@ -691,6 +719,7 @@ public partial class HUDManager
         if (_helpModal != null) _helpModal.SetActive(false);
         if (_briefingModal != null) _briefingModal.SetActive(false);
         if (_reportModal != null) _reportModal.SetActive(false);
+        if (_metricsModal != null) _metricsModal.SetActive(false);
         if (_savesModal != null) _savesModal.SetActive(false);
         _resumeOnClose = false;
     }
