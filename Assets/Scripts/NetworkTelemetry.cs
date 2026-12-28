@@ -278,6 +278,19 @@ public class NetworkTelemetry : MonoBehaviour
             HUDManager.Instance?.ShowAlert($"{AttackTypeInfo.GetName(attack)} got into {node.NodeName}. {AttackTypeInfo.GetAdvice(attack)}.", AlertType.Danger);
     }
 
+    // Losing data hurts much more than losing a server that only passes requests on.
+    public const float LockedDataCost = 100f;
+    public const float LockedDataReputation = 10f;
+    public const float LockedServiceReputation = 3f;
+
+    /// <summary>Ransomware has locked a service's files.</summary>
+    public void RegisterDataLocked(BaseNode node)
+    {
+        bool holdsData = node.Category == NodeCategory.Data;
+        if (holdsData) DeductCost(LockedDataCost, CostType.Attacks);
+        ApplyReputationDelta(-(holdsData ? LockedDataReputation : LockedServiceReputation));
+    }
+
     public void RegisterBlocked(AttackType attack)
     {
         TotalBlocked++;

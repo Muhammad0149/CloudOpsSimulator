@@ -97,7 +97,7 @@ public class GuideView : MonoBehaviour
         Step(left, 4, "Watch the cables", "They turn amber, then red, when the service they lead to fills up. Upgrade it, or add a second one.");
         Step(left, 5, "Don't go under", "You lose at -$1,000 or 0% reputation. Late requests cost reputation, and attacks that reach a server cost money and reputation.");
 
-        VerticalLayoutGroup keys = UIFactory.CreateColumn(_content, "Keys", 6f);
+        VerticalLayoutGroup keys = UIFactory.CreateColumn(_content, "Keys", 5f);
         RectTransform right = (RectTransform)keys.transform;
         UIFactory.Fill(right);
         right.anchorMin = new Vector2(0.6f, 0f);
@@ -114,6 +114,7 @@ public class GuideView : MonoBehaviour
         KeyLine(right, GameKeys.Label(GameAction.Undo), "Undo");
         KeyLine(right, GameKeys.Label(GameAction.Sell), "Sell selected");
         KeyLine(right, GameKeys.Label(GameAction.Repair), "Repair selected");
+        KeyLine(right, GameKeys.Label(GameAction.Isolate), "Isolate selected");
         KeyLine(right, GameKeys.Label(GameAction.Report), "Incident report");
         KeyLine(right, GameKeys.Label(GameAction.Metrics), "Finances & metrics");
         KeyLine(right, GameKeys.Label(GameAction.Help), "This guide");
@@ -135,7 +136,7 @@ public class GuideView : MonoBehaviour
     private static void KeyLine(Transform parent, string keys, string meaning)
     {
         RectTransform row = UIFactory.CreateRect("KeyLine", parent);
-        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
         Image chip = UIFactory.CreatePanel(row, "Key", new Color(0.13f, 0.18f, 0.30f), true, false);
         chip.sprite = UIFactory.RoundedSmallSprite;
         UIFactory.Place(chip.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(214f, 0f));
@@ -225,7 +226,7 @@ public class GuideView : MonoBehaviour
         foreach (AttackType type in AttackTypeInfo.All)
         {
             Image row = UIFactory.CreatePanel(v.transform, "Row_" + type, RowColor, true, false);
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 84f;
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 76f;
             Image icon = UIFactory.CreatePanel(row.transform, "Icon", RequestTypeInfo.GetColor(RequestType.Malicious), false, false);
             icon.sprite = UIFactory.GetAttackSprite(type);
             UIFactory.Place(icon.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(18f, 0f), new Vector2(32f, 32f));
@@ -237,6 +238,17 @@ public class GuideView : MonoBehaviour
             if (type == AttackType.Malware) harm += $"\n<size=82%><color={UIFactory.HexMuted}>The service also loses {AttackTypeInfo.MalwareDamage:0}% health</color></size>";
             Cell(row.transform, 3, harm, 17f, columns);
         }
+
+        Image ransom = UIFactory.CreatePanel(v.transform, "Row_Ransomware", new Color(0.16f, 0.07f, 0.11f), true, false);
+        ransom.gameObject.AddComponent<LayoutElement>().preferredHeight = 112f;
+        TextMeshProUGUI how = UIFactory.CreateText(ransom.transform, "Text",
+            $"<b>Ransomware</b>  <color={UIFactory.HexMuted}>sometimes comes with malware</color>\n" +
+            $"<size=88%>It jumps to a connected service every {BaseNode.SpreadSeconds:0} seconds and locks each one's data after {BaseNode.LockSeconds:0}. " +
+            $"<b>Isolate</b> the service first ({GameKeys.Label(GameAction.Isolate)}, free), then <b>clean</b> it ({GameKeys.Label(GameAction.Repair)}). " +
+            "It can't get past a Firewall or an Identity Provider, so one of them in front of your data keeps the data safe.</size>", 18f);
+        how.lineSpacing = 6f;
+        UIFactory.Fill(how.rectTransform, 18f, 4f, 18f, 4f);
+
         TextMeshProUGUI note = UIFactory.CreateText(v.transform, "Note",
             "Attacks are always red, and each type has its own shape. Put a Firewall and an Identity Provider one after the other: each stops what the other misses.\n" +
             "In Survival, floods and injection come first. Password guessing joins in wave 3 and malware in wave 5. A DDoS attack is a huge bot flood.",

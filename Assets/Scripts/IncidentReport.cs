@@ -86,8 +86,9 @@ public static class IncidentReport
 
             string title = IncidentManager.GetTitle(i.Type);
             if (i.Type == IncidentType.MemoryLeak && i.CausedOutage) title = "Leak, then outage";
+            if (i.Type == IncidentType.Ransomware && i.CausedOutage) title = "Ransomware, locked";
             if (i.IsHardwareFault) title = "Hardware failure";
-            string target = i.IsTrafficEvent ? "" : $"  <color={UIFactory.HexMuted}>{i.TargetName}</color>";
+            string target = i.IsTrafficEvent ? "" : $"  <color={UIFactory.HexMuted}>{i.TargetName}{(i.SpreadFrom.Length > 0 ? $" (from {i.SpreadFrom})" : "")}</color>";
 
             sb.Append($"\n<color={d}>{Clock(i.WarnedAt)}</color><pos=9%><b>{title}</b>{target}<pos=52%>{notice}<pos=64%>{duration}<pos=78%>{lost}<pos=86%>{OutcomeText(i)}");
         }
@@ -140,7 +141,7 @@ public static class IncidentReport
         var findings = new List<(float weight, string text)>();
         var overloads = new Dictionary<string, int>();
         var singles = new Dictionary<string, int>();
-        int spikeDrops = 0, ddosBreaches = 0, leakOutages = 0, outageDrops = 0;
+        int spikeDrops = 0, ddosBreaches = 0, leakOutages = 0, outageDrops = 0, ransomSpread = 0, ransomLocked = 0;
 
         foreach (var i in im.History)
         {
@@ -151,6 +152,12 @@ public static class IncidentReport
             if (i.Type == IncidentType.DdosBurst) { ddosBreaches += i.Breaches; continue; }
 
             outageDrops += i.Dropped;
+            if (i.Type == IncidentType.Ransomware)
+            {
+                if (i.SpreadFrom.Length > 0) ransomSpread++;
+                if (i.CausedOutage) ransomLocked++;
+                continue; // a second path doesn't help against it
+            }
             // A leak the player restarted in time never interrupted the route.
             bool interrupted = i.Type == IncidentType.CableCut || i.CausedOutage;
             if (interrupted && i.WasOnlyRoute) Add(singles, i.TargetName, i.Dropped);
@@ -167,6 +174,12 @@ public static class IncidentReport
                 ? $"{ddosBreaches} attacks got through during DDoS bursts. Make sure every path from the internet passes both the Firewall and the Identity Provider."
                 : $"{ddosBreaches} attacks got through during DDoS bursts. Add an Identity Provider behind the Firewall as a second check."));
         AddAttackFinding(findings, ddosBreaches > 0);
+        if (ransomSpread + ransomLocked > 0)
+        {
+            string harm = ransomSpread > 0 ? $"<b>Ransomware</b> spread to {ransomSpread} more service{(ransomSpread == 1 ? "" : "s")}" : "<b>Ransomware</b> had time to do harm";
+            if (ransomLocked > 0) harm += $" and locked {ransomLocked}";
+            findings.Add((25f + ransomSpread * 4f + ransomLocked * 8f, $"{harm}. Isolate the first one at once ({GameKeys.Label(GameAction.Isolate)}), then clean it. It can't get past a Firewall: put one between your servers and your data."));
+        }
         if (spikeDrops > 5)
             findings.Add((10f + spikeDrops, HasNode<MessageQueueNode>()
                 ? $"{spikeDrops} requests were dropped during traffic spikes. Upgrade the node whose bar turned red, or add workers behind your Message Queue so it drains faster."

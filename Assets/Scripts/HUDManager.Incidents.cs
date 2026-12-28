@@ -26,6 +26,7 @@ public partial class HUDManager
     private GameObject _chaosRow;
 
     private Button _inspRepairBtn;
+    private Button _inspIsolateBtn;
 
     private GameObject _reportModal;
     private TextMeshProUGUI _reportSummary;
@@ -65,7 +66,7 @@ public partial class HUDManager
         RectTransform chaos = UIFactory.CreateRect("Chaos", card.transform);
         chaos.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
         HorizontalLayoutGroup h = chaos.gameObject.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 6f;
+        h.spacing = 4f;
         h.childControlWidth = true;
         h.childControlHeight = true;
         h.childForceExpandWidth = true;
@@ -75,6 +76,7 @@ public partial class HUDManager
         AddChaosButton(chaos, "CRASH", IncidentType.NodeFailure);
         AddChaosButton(chaos, "SPIKE", IncidentType.TrafficSpike);
         AddChaosButton(chaos, "DDoS", IncidentType.DdosBurst);
+        AddChaosButton(chaos, "RANSOM", IncidentType.Ransomware);
         _chaosRow = chaos.gameObject;
 
         _incidentCard.SetActive(false);
@@ -82,8 +84,9 @@ public partial class HUDManager
 
     private static void AddChaosButton(Transform parent, string label, IncidentType type)
     {
-        UIFactory.CreateButton(parent, $"Chaos_{type}", label, new Color(0.34f, 0.13f, 0.16f, 1f),
-            () => IncidentManager.Instance?.TriggerManual(type), 11.5f);
+        Button button = UIFactory.CreateButton(parent, $"Chaos_{type}", label, new Color(0.34f, 0.13f, 0.16f, 1f),
+            () => IncidentManager.Instance?.TriggerManual(type), 11f);
+        UIFactory.Fill(UIFactory.GetLabel(button).rectTransform, 1f, 0f, 1f, 0f); // six in one row
     }
 
     private IncidentRow CreateIncidentRow(Transform parent)
@@ -109,11 +112,11 @@ public partial class HUDManager
         row.Text.textWrappingMode = TextWrappingModes.NoWrap;
         row.Text.overflowMode = TextOverflowModes.Ellipsis;
         row.Text.lineSpacing = -4f;
-        UIFactory.Fill(row.Text.rectTransform, 15f, 2f, 104f, 2f);
+        UIFactory.Fill(row.Text.rectTransform, 15f, 2f, 111f, 2f);
 
         row.FixButton = UIFactory.CreateButton(bg.transform, "Fix", "FIX", UIFactory.ButtonPrimary,
-            () => IncidentManager.Instance?.TryFix(row.Incident), 12f);
-        UIFactory.Place((RectTransform)row.FixButton.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-6f, 0f), new Vector2(92f, 30f));
+            () => IncidentManager.Instance?.Respond(row.Incident), 12f);
+        UIFactory.Place((RectTransform)row.FixButton.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-6f, 0f), new Vector2(100f, 30f));
 
         row.Root.SetActive(false);
         return row;
@@ -191,25 +194,38 @@ public partial class HUDManager
         row.Stripe.color = inc.IsBeingFixed ? UIFactory.Accent : inc.IsActive ? UIFactory.Rose : UIFactory.Amber;
 
         float left = Mathf.Max(0f, inc.PhaseEndsAt - IncidentManager.Now);
-        string title = inc.CausedOutage ? IncidentManager.GetTitle(IncidentType.NodeFailure) : IncidentManager.GetTitle(inc.Type);
+        BaseNode sick = inc.Type == IncidentType.Ransomware && inc.IsActive ? inc.Node : null;
+        string title = inc.CausedOutage && sick == null ? IncidentManager.GetTitle(IncidentType.NodeFailure) : IncidentManager.GetTitle(inc.Type);
         string detail;
         if (inc.IsBeingFixed) detail = "repair in progress";
         else if (!inc.IsActive) detail = $"starts in {left:F0}s";
         else if (inc.IsTrafficEvent) detail = $"ends in {left:F0}s";
         else if (inc.Type == IncidentType.CableCut) detail = $"recovers alone in {left:F0}s";
+        else if (sick != null && !sick.IsFailed) detail = $"locks its data in {Mathf.Max(0f, sick.LocksIn):F0}s";
         else if (inc.Node != null && inc.Node.IsFailed) detail = $"restarts alone in {inc.Node.AutoRestartRemaining:F0}s";
         else detail = inc.Node != null ? $"health {inc.Node.Health:F0}%, falling" : "";
 
         string second = inc.IsTrafficEvent
             ? (inc.Type == IncidentType.TrafficSpike ? $"x{im.GetMultiplier(inc):0.#} requests on every generator" : "flood of malicious requests")
             : inc.TargetName;
+        if (sick != null)
+            second += sick.IsLocked ? ": data locked" : sick.IsIsolated ? $" <color={UIFactory.HexAccent}>(isolated)</color>"
+                    : sick.SpreadTarget != null ? $" → {sick.SpreadTarget.NodeName} <color={UIFactory.HexMuted}>{Mathf.Max(0f, sick.SpreadIn):F0}s</color>" : "";
         row.Text.text = $"<color={hex}><b>{title}</b></color>  <color={UIFactory.HexMuted}><size=88%>{detail}</size></color>\n<size=92%>{second}</size>";
 
         bool fixable = !inc.IsTrafficEvent && !inc.IsBeingFixed;
         if (row.FixButton.gameObject.activeSelf != fixable) row.FixButton.gameObject.SetActive(fixable);
         if (!fixable) return;
+        if (IncidentManager.OffersIsolation(inc))
+        {
+            UIFactory.GetLabel(row.FixButton).text = "<b>ISOLATE</b>";
+            row.FixButton.interactable = true;
+            return;
+        }
 
-        string verb = inc.Type == IncidentType.CableCut ? "SPLICE" : inc.Node != null && inc.Node.IsFailed ? "REPAIR" : "RESTART";
+        string verb = inc.Type == IncidentType.CableCut ? "SPLICE"
+                    : inc.Type == IncidentType.Ransomware && inc.Node != null ? (inc.IsActive ? inc.Node.RepairVerb : "CLEAN")
+                    : inc.Node != null && inc.Node.IsFailed ? "REPAIR" : "RESTART";
         float cost = im.GetFixCost(inc);
         UIFactory.GetLabel(row.FixButton).text = $"<b>{verb}</b> <size=88%>${cost:N0}</size>";
         row.FixButton.interactable = NetworkTelemetry.Instance == null || NetworkTelemetry.Instance.CanAfford(cost);
@@ -225,11 +241,21 @@ public partial class HUDManager
             () => NodePlacementManager.Instance?.RepairSelectedNode(), 13f);
         _inspRepairBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
         _inspRepairBtn.gameObject.SetActive(false);
+
+        _inspIsolateBtn = UIFactory.CreateButton(panel, "Isolate", "ISOLATE", UIFactory.ButtonSelected,
+            () => NodePlacementManager.Instance?.IsolateSelectedNode(), 13f);
+        _inspIsolateBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
+        _inspIsolateBtn.gameObject.SetActive(false);
     }
 
     private void UpdateInspectorRepairButton(BaseNode n)
     {
         IncidentManager im = IncidentManager.Instance;
+        bool isolation = n.IsIsolated || n.CanIsolate;
+        if (_inspIsolateBtn.gameObject.activeSelf != isolation) _inspIsolateBtn.gameObject.SetActive(isolation);
+        if (isolation)
+            UIFactory.GetLabel(_inspIsolateBtn).text = $"<b>{(n.IsIsolated ? "RECONNECT" : "ISOLATE")}</b>  <size=88%>[{GameKeys.Label(GameAction.Isolate)}]</size>";
+
         string label = null;
         float cost = 0f;
 
@@ -238,7 +264,7 @@ public partial class HUDManager
             if (n.NeedsRepair)
             {
                 cost = n.RepairCost;
-                label = n.IsFailed || (!n.HasMemoryLeak && !im.HasOpenIncident(n)) ? "REPAIR" : "RESTART";
+                label = n.IsInfected || n.IsLocked ? n.RepairVerb : n.IsFailed || (!n.HasMemoryLeak && !im.HasOpenIncident(n)) ? "REPAIR" : "RESTART";
             }
             else
             {

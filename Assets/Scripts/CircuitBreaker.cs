@@ -137,7 +137,7 @@ public class CircuitBreaker : MonoBehaviour
     public void HandleBlockedRequest(NetworkRequest req, BaseNode contextNode)
     {
         // 1. Try Fallback node if assigned
-        if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.IsOnline && FallbackNode.ReceiveRequest(req))
+        if (FallbackNode != null && FallbackNode != contextNode && FallbackNode.IsOnline && !FallbackNode.IsIsolated && FallbackNode.ReceiveRequest(req))
         {
             VFXManager.Instance?.SpawnFloatingText(transform.position, "CB: FALLBACK", new Color(0.38f, 0.74f, 0.97f), true);
             BaseNode.RecordTransfer(contextNode, FallbackNode, req);

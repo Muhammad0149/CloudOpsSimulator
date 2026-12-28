@@ -356,7 +356,7 @@ public abstract partial class BaseNode : MonoBehaviour
 
         if (_labelQueueText != null)
         {
-            _labelQueueText.text = IsRepairing ? "REPAIRING" : IsFailed ? "OFFLINE" : GetLabelStatusText();
+            _labelQueueText.text = IsRepairing ? "REPAIRING" : RansomwareLabel ?? (IsFailed ? "OFFLINE" : GetLabelStatusText());
         }
 
         if (IsRepairing)
@@ -423,6 +423,15 @@ public abstract partial class BaseNode : MonoBehaviour
         {
             float blink = GameSettings.ReduceMotion ? 1f : Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
             c = Color.Lerp(new Color(0.10f, 0.02f, 0.03f), new Color(0.80f, 0.12f, 0.12f), blink);
+        }
+        else if (IsIsolated)
+        {
+            c = Color.Lerp(baseCol, UIFactory.Accent, 0.5f);
+        }
+        else if (IsInfected)
+        {
+            float beat = 0.5f + 0.5f * Mathf.Sin(GameSettings.MotionTime * 5f);
+            c = Color.Lerp(baseCol, RequestTypeInfo.GetColor(RequestType.Malicious), 0.55f + 0.4f * beat);
         }
         else if (fill > 0.75f)
         {
@@ -772,6 +781,7 @@ public abstract partial class BaseNode : MonoBehaviour
     {
         _allNodes.Remove(this);
         if (_labelRoot != null) Destroy(_labelRoot); // the label lives outside the node's hierarchy
+        if (_cage != null) Destroy(_cage);
     }
 
     protected virtual void ProcessQueue()
@@ -877,6 +887,8 @@ public abstract partial class BaseNode : MonoBehaviour
 
         DropRequest(req, !anyCompatible
             ? $"no connection from {NodeName} can handle {req.Type} traffic"
+            : IsIsolated
+                ? $"{NodeName} is isolated"
             : LastDeliveryHitOutage
                 ? $"the route out of {NodeName} is down and there is no working alternative"
                 : $"every downstream queue from {NodeName} is full");
@@ -885,9 +897,9 @@ public abstract partial class BaseNode : MonoBehaviour
     /// <summary>True when the last failed delivery skipped an offline node or a cut cable.</summary>
     protected bool LastDeliveryHitOutage { get; private set; }
 
-    /// <summary>False when the target is offline or the cable to it is cut.</summary>
+    /// <summary>False when the target is offline, either end is isolated or the cable is cut.</summary>
     protected bool CanReach(BaseNode target) =>
-        target != null && target.IsOnline && !CableLink.IsLinkDown(this, target);
+        target != null && target.IsOnline && !IsIsolated && !target.IsIsolated && !CableLink.IsLinkDown(this, target);
 
     /// <summary>
     /// True when losing the route from one node to another would strand traffic: no other
@@ -1028,7 +1040,9 @@ public abstract partial class BaseNode : MonoBehaviour
         Debug.LogWarning($"[BREACH] {AttackTypeInfo.GetName(req.Attack)} {req.Id} breached {NodeName}!");
         NetworkTelemetry.Instance?.RegisterBreach(this, req.Attack);
         VFXManager.Instance?.SpawnBreachEffect(transform.position, $"{req.Attack.ToString().ToUpperInvariant()} BREACH!");
-        if (req.Attack == AttackType.Malware) TakeMalwareDamage();
+        if (req.Attack != AttackType.Malware) return;
+        TakeMalwareDamage();
+        IncidentManager.Instance?.OnMalwareGotIn(this);
     }
 
     /// <summary>Security control neutralised an attack.</summary>

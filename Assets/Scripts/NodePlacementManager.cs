@@ -240,6 +240,7 @@ public class NodePlacementManager : MonoBehaviour
         }
 
         if (GameKeys.Down(GameAction.Repair)) RepairSelectedNode();
+        if (GameKeys.Down(GameAction.Isolate)) IsolateSelectedNode();
 
         if (kb.escapeKey.wasPressedThisFrame)
         {
@@ -500,6 +501,17 @@ public class NodePlacementManager : MonoBehaviour
         if (im.TryFixNode(_selectedSourceNode)) return;
         if (!_selectedSourceNode.NeedsRepair && !_selectedSourceNode.IsRepairing && im.FindOpenCableIncident(_selectedSourceNode) == null)
             HUDManager.Instance?.ShowError($"{_selectedSourceNode.NodeName} doesn't need a repair", AlertType.Info);
+    }
+
+    /// <summary>Cuts the selected node off from its neighbours, or connects it again.</summary>
+    public void IsolateSelectedNode()
+    {
+        IncidentManager im = IncidentManager.Instance;
+        if (im == null || !im.IncidentsEnabled) return;
+        if (_selectedSourceNode != null && (_selectedSourceNode.IsIsolated || _selectedSourceNode.CanIsolate)) _selectedSourceNode.ToggleIsolation();
+        else if (!im.HasRansomware) HUDManager.Instance?.ShowError("Isolation is for ransomware: there is none right now", AlertType.Info);
+        else if (_selectedSourceNode == null) HUDManager.Instance?.ShowError($"Select an infected node first, then press {GameKeys.Label(GameAction.Isolate)}", AlertType.Info);
+        else HUDManager.Instance?.ShowError($"{_selectedSourceNode.NodeName} can't be isolated", AlertType.Info);
     }
 
     public void UpgradeSelectedNode()
@@ -861,9 +873,18 @@ public class NodePlacementManager : MonoBehaviour
 
         if (node.NeedsRepair)
         {
-            AddContextButton($"Repair  (${node.RepairCost:N0})", new Color(0.05f, 0.38f, 0.25f), () =>
+            AddContextButton($"{node.RepairVerb[0]}{node.RepairVerb.Substring(1).ToLower()}  (${node.RepairCost:N0})", new Color(0.05f, 0.38f, 0.25f), () =>
             {
                 node.TryRepair();
+                HideContextMenu();
+            });
+        }
+
+        if (node.IsIsolated || node.CanIsolate)
+        {
+            AddContextButton(node.IsIsolated ? "Reconnect" : "Isolate", new Color(0.08f, 0.30f, 0.50f), () =>
+            {
+                node.ToggleIsolation();
                 HideContextMenu();
             });
         }

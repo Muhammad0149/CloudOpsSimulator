@@ -98,7 +98,7 @@ public abstract partial class BaseNode
          (IncidentManager.Instance != null && IncidentManager.Instance.HasOpenIncident(this)));
 
     public float RepairCost => Mathf.Max(10f, Mathf.Round(
-        PurchaseCost * Tier * 0.25f * (1f - HealthShare) + (IsFailed ? PurchaseCost * 0.15f : 0f)));
+        PurchaseCost * Tier * 0.25f * (1f - HealthShare) + (IsFailed ? PurchaseCost * 0.15f : 0f) + RansomwareRepairCost));
 
     // ─── Damage ──────────────────────────────────────
 
@@ -106,6 +106,7 @@ public abstract partial class BaseNode
     {
         if (!CanFail) return;
         float dt = Time.deltaTime;
+        UpdateRansomware(dt);
 
         if (IsRepairing)
         {
@@ -178,7 +179,7 @@ public abstract partial class BaseNode
         IsFailed = true;
         _repairTimer = 0f; // a repair in progress is lost
         Health = 0f;
-        _autoRestartTimer = AutoRestartSeconds;
+        _autoRestartTimer = IsLocked ? LockedRestartSeconds : AutoRestartSeconds;
         _bodyColorDirty = true;
         Debug.LogWarning($"[HEALTH] {NodeName} went OFFLINE ({cause ?? (HasMemoryLeak ? "memory leak" : "overload")}).");
 
@@ -195,7 +196,7 @@ public abstract partial class BaseNode
         }
 
         VFXManager.Instance?.SpawnParticleBurst(transform.position, new Color(1f, 0.45f, 0.1f), 26, 3.5f, 0.12f);
-        VFXManager.Instance?.SpawnFloatingText(transform.position, "OFFLINE", UIFactory.Rose);
+        VFXManager.Instance?.SpawnFloatingText(transform.position, IsLocked ? "DATA LOCKED" : "OFFLINE", UIFactory.Rose);
         HUDManager.Instance?.UpdateNodeInspector();
     }
 
@@ -210,16 +211,16 @@ public abstract partial class BaseNode
         if (NetworkTelemetry.Instance != null && !NetworkTelemetry.Instance.CanAfford(cost))
         {
             string wait = IsFailed ? $" — it restarts by itself in {AutoRestartRemaining:F0}s" : "";
-            HUDManager.Instance?.ShowError($"Need ${cost:N0} to repair {NodeName}{wait}", AlertType.Warning);
+            HUDManager.Instance?.ShowError($"Need ${cost:N0} to {RepairVerb.ToLower()} {NodeName}{wait}", AlertType.Warning);
             return false;
         }
 
         NetworkTelemetry.Instance?.DeductCost(cost, CostType.Repairs);
-        _repairDuration = IsFailed ? OfflineRepairSeconds : OnlineRepairSeconds;
+        _repairDuration = IsInfected || IsLocked ? CleanRepairSeconds : IsFailed ? OfflineRepairSeconds : OnlineRepairSeconds;
         _repairTimer = _repairDuration;
         IncidentManager.Instance?.MarkNoticed(this);
         SoundManager.Play(Sound.NodeRepair);
-        VFXManager.Instance?.SpawnFloatingText(transform.position, $"REPAIRING -${cost:N0}", UIFactory.Amber);
+        VFXManager.Instance?.SpawnFloatingText(transform.position, $"{(IsLocked ? "RESTORING" : IsInfected ? "CLEANING" : "REPAIRING")} -${cost:N0}", UIFactory.Amber);
         Debug.Log($"[HEALTH] Repairing {NodeName} for ${cost:N0}.");
         HUDManager.Instance?.UpdateNodeInspector();
         return true;
@@ -233,6 +234,7 @@ public abstract partial class BaseNode
         Health = health;
         _wearWarned = health <= WearWarningHealth;
         _bodyColorDirty = true;
+        ClearRansomware();
 
         VFXManager.Instance?.SpawnFloatingText(transform.position, automatic ? "RESTARTED" : "REPAIRED", UIFactory.Emerald);
         VFXManager.Instance?.SpawnParticleBurst(transform.position, UIFactory.Emerald, 14, 2f, 0.08f);
@@ -255,13 +257,19 @@ public abstract partial class BaseNode
         }
     }
 
-    /// <summary>One line for the inspector and tooltip, or empty when the node is in perfect shape.</summary>
+    /// <summary>For the inspector and tooltip, or empty when the node is in perfect shape.</summary>
     public string GetHealthText()
+    {
+        string health = GetPlainHealthText(), ransomware = GetRansomwareText();
+        return health.Length > 0 && ransomware.Length > 0 ? $"{ransomware}\n{health}" : ransomware + health;
+    }
+
+    private string GetPlainHealthText()
     {
         if (!CanFail) return "";
         string m = UIFactory.HexMuted;
         if (IsRepairing) return $"<color={m}>Health</color> <color={UIFactory.HexWarn}><b>REPAIRING</b> {_repairTimer:F0}s</color>";
-        if (IsFailed) return $"<color={m}>Health</color> <color={UIFactory.HexBad}><b>OFFLINE</b></color> <color={UIFactory.HexDim}>restarts by itself in {AutoRestartRemaining:F0}s</color>";
+        if (IsFailed) return $"<color={m}>Health</color> <color={UIFactory.HexBad}><b>{(IsLocked ? "DATA LOCKED" : "OFFLINE")}</b></color> <color={UIFactory.HexDim}>restarts by itself in {AutoRestartRemaining:F0}s</color>";
         if (Health >= MaxHealth - 0.5f && !HasMemoryLeak) return "";
 
         string hex = HealthShare >= DegradedThreshold ? UIFactory.HexGood : HealthShare >= 0.35f ? UIFactory.HexWarn : UIFactory.HexBad;

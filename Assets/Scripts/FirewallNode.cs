@@ -14,7 +14,7 @@ public class FirewallNode : BaseNode
     protected override float DefaultBaseUpkeep => 10f;
 
     public override NodeCategory Category => NodeCategory.Security;
-    public override string Description => $"First check at the edge. {AttackTypeInfo.DescribeStops(AttackTypeInfo.FirewallStops)}";
+    public override string Description => $"First check at the edge. {AttackTypeInfo.DescribeStops(AttackTypeInfo.FirewallStops)} Ransomware can't get past it.";
 
     protected override void Awake()
     {

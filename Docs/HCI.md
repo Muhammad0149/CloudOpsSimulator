@@ -169,7 +169,7 @@ This page shows which principles of human-computer interaction (HCI) the game fo
 
 ## Known limits
 
-- It has not been tested with real users yet. A short test with five people would be the next step.
+- It has not been tested with real users yet. The plan for a short test with five people is ready: [UserTest.md](UserTest.md).
 - Building the network needs a mouse. Only the menus work entirely by keyboard.
 - Selling a service can't be undone.
 - Not every event has a sound of its own. Nothing is told by sound alone, though: everything heard is also shown.

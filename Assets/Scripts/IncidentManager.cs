@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-public enum IncidentType { CableCut, MemoryLeak, TrafficSpike, DdosBurst, NodeFailure }
+public enum IncidentType { CableCut, MemoryLeak, TrafficSpike, DdosBurst, NodeFailure, Ransomware }
 
 public enum IncidentPhase { Warning, Active, Resolved }
 
@@ -24,9 +24,11 @@ public class Incident
     public IncidentPhase Phase = IncidentPhase.Warning;
     public IncidentOutcome Outcome = IncidentOutcome.None;
 
-    public BaseNode Node;          // MemoryLeak / NodeFailure
+    public BaseNode Node;          // MemoryLeak / NodeFailure / Ransomware
     public BaseNode From, To;      // CableCut
     public string TargetName = ""; // kept after the node is gone, for the report
+
+    public string SpreadFrom = ""; // Ransomware: the service it came from, empty for the first one
 
     public float WarnedAt;
     public float StartedAt = -1f;
@@ -35,7 +37,7 @@ public class Incident
     public float PhaseEndsAt;      // warning over / traffic event over / automatic recovery
 
     public bool WasOnlyRoute;      // nothing else could carry the traffic
-    public bool CausedOutage;      // a leak that was left until the node went offline
+    public bool CausedOutage;      // a leak or ransomware that was left until the node went offline
     public bool IsHardwareFault;   // NodeFailure that was scheduled, not caused by overload
     public bool IsScheduled;       // part of a campaign level's script
     public float Strength;         // traffic events: multiplier (0 = the manager's default)
@@ -89,6 +91,10 @@ public class IncidentManager : MonoBehaviour
     public float DdosTrafficMultiplier = 1.8f;
     [Tooltip("Added to the relative weight of malicious requests during a DDoS burst.")]
     public float DdosAttackWeight = 0.5f;
+
+    [Header("Ransomware")]
+    [Tooltip("Chance that malware which got into a service brings ransomware (Survival and Sandbox).")]
+    [Range(0f, 1f)] public float RansomwareChance = 0.35f;
 
     private readonly List<Incident> _history = new List<Incident>();
     private readonly List<Incident> _open = new List<Incident>();
@@ -338,6 +344,7 @@ public class IncidentManager : MonoBehaviour
             IncidentType.CableCut => "No cable available to cut",
             IncidentType.MemoryLeak => "No healthy node available for a memory leak",
             IncidentType.NodeFailure => "No healthy node available to crash",
+            IncidentType.Ransomware => "No healthy node available to infect",
             _ => $"A {TitleInSentence(type)} is already under way"
         }, AlertType.Info);
     }
@@ -359,6 +366,11 @@ public class IncidentManager : MonoBehaviour
                 break;
             case IncidentType.MemoryLeak:
                 inc.Node = PickNode(script != null ? script.Target : -1);
+                if (inc.Node == null) return false;
+                inc.TargetName = inc.Node.NodeName;
+                break;
+            case IncidentType.Ransomware:
+                inc.Node = PickNode(script != null ? script.Target : -1, true);
                 if (inc.Node == null) return false;
                 inc.TargetName = inc.Node.NodeName;
                 break;
@@ -392,6 +404,7 @@ public class IncidentManager : MonoBehaviour
     {
         IncidentType.CableCut => $"Unstable cable: {inc.TargetName} may fail in {seconds:F0}s",
         IncidentType.MemoryLeak => $"{inc.TargetName}: memory use is climbing — restart it within {seconds:F0}s",
+        IncidentType.Ransomware => $"{inc.TargetName}: a suspicious program is running — clean it within {seconds:F0}s",
         IncidentType.TrafficSpike => $"You're trending — traffic spike in {seconds:F0}s",
         _ => $"Botnet probing detected — DDoS expected in {seconds:F0}s"
     };
@@ -399,7 +412,7 @@ public class IncidentManager : MonoBehaviour
     // ─── Targets ─────────────────────────────────────
 
     /// <summary>A healthy node to break: preferably the given service, preferably one with traffic.</summary>
-    private BaseNode PickNode(int service = -1)
+    private BaseNode PickNode(int service = -1, bool toInfect = false)
     {
         BaseNode wanted = null;
         if (service >= 0)
@@ -407,7 +420,7 @@ public class IncidentManager : MonoBehaviour
             // First match in build order, so a level plays out the same way every time.
             foreach (var n in BaseNode.AllNodes)
             {
-                if (!NodePlacementManager.IsService(n, service) || !CanBreak(n)) continue;
+                if (!NodePlacementManager.IsService(n, service) || !CanBreak(n) || (toInfect && !n.CanBeInfected)) continue;
                 if (n.HasRecentTraffic) return n;
                 if (wanted == null) wanted = n;
             }
@@ -418,7 +431,7 @@ public class IncidentManager : MonoBehaviour
         var idle = new List<BaseNode>();
         foreach (var n in BaseNode.AllNodes)
         {
-            if (!CanBreak(n)) continue;
+            if (!CanBreak(n) || (toInfect && !n.CanBeInfected)) continue;
             (n.HasRecentTraffic ? busy : idle).Add(n);
         }
         List<BaseNode> pool = busy.Count > 0 ? busy : idle;
@@ -426,7 +439,7 @@ public class IncidentManager : MonoBehaviour
     }
 
     private bool CanBreak(BaseNode n) =>
-        n != null && n.CanFail && !n.IsFailed && !n.HasMemoryLeak && !n.IsRepairing && !HasOpenIncident(n);
+        n != null && n.CanFail && !n.IsFailed && !n.HasMemoryLeak && !n.IsRepairing && !n.IsIsolated && !HasOpenIncident(n);
 
     private bool PickCable(out BaseNode from, out BaseNode to, ScheduledIncident script = null)
     {
@@ -496,7 +509,7 @@ public class IncidentManager : MonoBehaviour
         if (inc.Phase == IncidentPhase.Warning)
         {
             // A restart already under way will head it off (see OnNodeRecovered).
-            if (inc.Node == null || !inc.Node.IsRepairing) Activate(inc);
+            if (inc.Node == null || !(inc.Node.IsRepairing || inc.Node.IsFailed)) Activate(inc);
         }
         else if (inc.IsTrafficEvent)
         {
@@ -506,7 +519,7 @@ public class IncidentManager : MonoBehaviour
         {
             Resolve(inc, IncidentOutcome.AutoRecovered);
         }
-        // Leaks and node failures end when the node recovers (OnNodeRecovered).
+        // Leaks, node failures and ransomware end when the node recovers (OnNodeRecovered).
     }
 
     private static bool TargetIsGone(Incident inc)
@@ -543,6 +556,14 @@ public class IncidentManager : MonoBehaviour
                 HUDManager.Instance?.ShowAlert($"MEMORY LEAK in {inc.TargetName} — restart it before it goes offline", AlertType.Danger);
                 break;
 
+            case IncidentType.Ransomware:
+                inc.WasOnlyRoute = IsOnlyRouteToNode(inc.Node);
+                inc.Node.Infect();
+                HUDManager.Instance?.ShowAlert(string.IsNullOrEmpty(inc.SpreadFrom)
+                    ? $"RANSOMWARE in {inc.TargetName} — isolate it before it spreads"
+                    : $"RANSOMWARE spread from {inc.SpreadFrom} to {inc.TargetName}", AlertType.Danger);
+                break;
+
             case IncidentType.TrafficSpike:
                 inc.PhaseEndsAt = Now + GetEventSeconds(inc.Type);
                 WaveManager.Instance?.ApplyWaveScaling();
@@ -575,11 +596,13 @@ public class IncidentManager : MonoBehaviour
             if (cable != null) cable.IsDown = false;
         }
         if (inc.IsTrafficEvent) WaveManager.Instance?.ApplyWaveScaling();
+        if (inc.Type == IncidentType.Ransomware && !HasRansomware) EndIsolation();
 
         string title = GetTitle(inc.Type);
         string message = outcome switch
         {
             IncidentOutcome.Prevented => $"Prevented: {TitleInSentence(inc.Type)} on {inc.TargetName}",
+            IncidentOutcome.FixedByPlayer when inc.Type == IncidentType.Ransomware => $"{inc.TargetName} is free of ransomware",
             IncidentOutcome.FixedByPlayer => $"Fixed: {inc.TargetName} is back after {inc.ResolvedAt - inc.StartedAt:F0}s",
             IncidentOutcome.AutoRecovered => $"{inc.TargetName} recovered by itself after {inc.ResolvedAt - inc.StartedAt:F0}s",
             IncidentOutcome.Weathered => $"{title} is over — {inc.Dropped} dropped{(inc.Type == IncidentType.DdosBurst ? $", {inc.Breaches} breached" : "")}",
@@ -605,8 +628,8 @@ public class IncidentManager : MonoBehaviour
     /// <summary>A node just went offline (called before its queue is lost).</summary>
     public void OnNodeFailed(BaseNode node)
     {
-        // Left alone, a leak becomes an outage: one incident, not two.
-        Incident inc = FindNodeIncident(node);
+        // Left alone, a leak or ransomware becomes an outage: one incident, not two.
+        Incident inc = node.IsLocked ? FindRansomware(node) : FindNodeIncident(node, false);
         if (inc != null && inc.IsActive)
         {
             inc.CausedOutage = true;
@@ -626,7 +649,9 @@ public class IncidentManager : MonoBehaviour
             inc.WasOnlyRoute = IsOnlyRouteToNode(node);
             Activate(inc);
         }
-        HUDManager.Instance?.ShowAlert($"{node.NodeName} is OFFLINE — repair it or route around it", AlertType.Danger);
+        HUDManager.Instance?.ShowAlert(node.IsLocked
+            ? $"{node.NodeName}: DATA LOCKED by ransomware — restore it"
+            : $"{node.NodeName} is OFFLINE — repair it or route around it", AlertType.Danger);
     }
 
     public void OnNodeRecovered(BaseNode node, bool automatic)
@@ -638,6 +663,50 @@ public class IncidentManager : MonoBehaviour
             Resolve(inc, automatic ? IncidentOutcome.AutoRecovered
                        : inc.HasStarted ? IncidentOutcome.FixedByPlayer : IncidentOutcome.Prevented);
         }
+    }
+
+    // ─── Ransomware ──────────────────────────────────
+
+    /// <summary>True from the first warning until the last service is clean.</summary>
+    public bool HasRansomware
+    {
+        get
+        {
+            foreach (var i in _open) if (i.Type == IncidentType.Ransomware) return true;
+            return false;
+        }
+    }
+
+    /// <summary>Malware reached a service: sometimes it brings ransomware. One outbreak at a time.</summary>
+    public void OnMalwareGotIn(BaseNode node)
+    {
+        CampaignManager cm = CampaignManager.Instance;
+        if (!IncidentsEnabled || (cm != null && cm.IsCampaign)) return; // levels only have what their script says
+        if (SandboxRules.Active && SandboxRules.Current.IncidentMix[(int)IncidentType.Ransomware] <= 0) return;
+        if (HasRansomware || Random.value >= RansomwareChance) return;
+        StartRansomware(node, null);
+    }
+
+    /// <summary>Infects a node at once. The source is null for the first one of an outbreak.</summary>
+    public void StartRansomware(BaseNode node, BaseNode source)
+    {
+        if (node == null || !node.CanBeInfected || node.IsIsolated) return;
+
+        // One that was only announced is overtaken by the real thing.
+        Incident inc = FindRansomware(node);
+        if (inc == null)
+        {
+            inc = new Incident { Type = IncidentType.Ransomware, Node = node, TargetName = node.NodeName, WarnedAt = Now };
+            Register(inc);
+        }
+        inc.SpreadFrom = source != null ? source.NodeName : "";
+        Activate(inc);
+    }
+
+    /// <summary>The outbreak is over: services the player cut off as a precaution go back to work.</summary>
+    private static void EndIsolation()
+    {
+        foreach (var n in BaseNode.AllNodes) if (n != null) n.SetIsolated(false);
     }
 
     private static bool IsOnlyRouteToNode(BaseNode node)
@@ -668,6 +737,16 @@ public class IncidentManager : MonoBehaviour
         if (inc.Type == IncidentType.CableCut) return SpliceCost;
         return inc.Node != null ? inc.Node.RepairCost : 0f;
     }
+
+    /// <summary>The next sensible step: ransomware is isolated first and then cleaned, everything else is fixed.</summary>
+    public void Respond(Incident inc)
+    {
+        if (OffersIsolation(inc)) inc.Node.ToggleIsolation();
+        else TryFix(inc);
+    }
+
+    public static bool OffersIsolation(Incident inc) =>
+        inc != null && inc.Type == IncidentType.Ransomware && inc.IsActive && inc.Node != null && inc.Node.CanIsolate;
 
     /// <summary>Repairs the node or splices the cable behind an incident.</summary>
     public bool TryFix(Incident inc)
@@ -710,7 +789,7 @@ public class IncidentManager : MonoBehaviour
             log.History.Add(new IncidentState
             {
                 Type = i.Type, Phase = i.Phase, Outcome = i.Outcome,
-                Node = Id(i.Node), From = Id(i.From), To = Id(i.To), TargetName = i.TargetName,
+                Node = Id(i.Node), From = Id(i.From), To = Id(i.To), TargetName = i.TargetName, SpreadFrom = i.SpreadFrom,
                 WarnedAt = i.WarnedAt, StartedAt = i.StartedAt, NoticedAt = i.NoticedAt,
                 ResolvedAt = i.ResolvedAt, PhaseEndsAt = i.PhaseEndsAt, FixDoneAt = i.FixDoneAt,
                 WasOnlyRoute = i.WasOnlyRoute, CausedOutage = i.CausedOutage, HardwareFault = i.IsHardwareFault, Strength = i.Strength,
@@ -732,7 +811,7 @@ public class IncidentManager : MonoBehaviour
             var inc = new Incident
             {
                 Type = s.Type, Phase = s.Phase, Outcome = s.Outcome,
-                Node = getNode(s.Node), From = getNode(s.From), To = getNode(s.To), TargetName = s.TargetName,
+                Node = getNode(s.Node), From = getNode(s.From), To = getNode(s.To), TargetName = s.TargetName, SpreadFrom = s.SpreadFrom,
                 WarnedAt = s.WarnedAt, StartedAt = s.StartedAt, NoticedAt = s.NoticedAt,
                 ResolvedAt = s.ResolvedAt, PhaseEndsAt = s.PhaseEndsAt, FixDoneAt = s.FixDoneAt,
                 WasOnlyRoute = s.WasOnlyRoute, CausedOutage = s.CausedOutage, IsHardwareFault = s.HardwareFault, Strength = s.Strength,
@@ -755,9 +834,16 @@ public class IncidentManager : MonoBehaviour
 
     public bool HasOpenIncident(BaseNode node) => FindNodeIncident(node) != null;
 
-    private Incident FindNodeIncident(BaseNode node)
+    private Incident FindNodeIncident(BaseNode node, bool withRansomware = true)
     {
-        foreach (var i in _open) if (i.Node == node && i.Type != IncidentType.CableCut) return i;
+        foreach (var i in _open)
+            if (i.Node == node && i.Type != IncidentType.CableCut && (withRansomware || i.Type != IncidentType.Ransomware)) return i;
+        return null;
+    }
+
+    private Incident FindRansomware(BaseNode node)
+    {
+        foreach (var i in _open) if (i.Node == node && i.Type == IncidentType.Ransomware) return i;
         return null;
     }
 
@@ -795,6 +881,7 @@ public class IncidentManager : MonoBehaviour
         IncidentType.MemoryLeak => "Memory leak",
         IncidentType.TrafficSpike => "Traffic spike",
         IncidentType.DdosBurst => "DDoS burst",
+        IncidentType.Ransomware => "Ransomware",
         _ => "Node offline"
     };
 

@@ -84,9 +84,9 @@ public class AutoScaler : MonoBehaviour
 
     private void EvaluateClusterSaturation()
     {
-        // An offline primary has an empty queue: don't mistake that for low load and
+        // An offline or isolated primary has an empty queue: don't mistake that for low load and
         // remove the replicas that are carrying the traffic.
-        if (_primaryNode.IsFailed) return;
+        if (_primaryNode.IsFailed || _primaryNode.IsIsolated) return;
 
         int totalQueue = _primaryNode.CurrentQueueCount;
         int totalCapacity = _primaryNode.MaxQueueCapacity;

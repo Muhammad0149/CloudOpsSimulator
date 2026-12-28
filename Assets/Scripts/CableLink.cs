@@ -157,6 +157,12 @@ public class CableLink : MonoBehaviour
             }
             return;
         }
+        if (FromNode.IsIsolated || ToNode.IsIsolated)
+        {
+            _cableLine.startWidth = _cableLine.endWidth = 0.04f;
+            _cableLine.startColor = _cableLine.endColor = new Color(0.28f, 0.33f, 0.42f, 1f);
+            return;
+        }
         _cableLine.startWidth = _cableLine.endWidth = 0.075f;
 
         // Cable color shifts based on downstream node load

@@ -42,8 +42,8 @@ public class SandboxRules
 
     //                                             Static Read Write Upload Search Malicious Inference
     private static readonly int[] BalancedMix        = { 28, 22, 12,  6,  8, 18,  6 };
-    //                                             Cable Leak Spike DDoS Crash
-    private static readonly int[] DefaultIncidentMix = { 20, 20, 20, 20, 20 };
+    //                                             Cable Leak Spike DDoS Crash Ransomware
+    private static readonly int[] DefaultIncidentMix = { 20, 20, 20, 20, 20, 20 };
 
     /// <summary>Rules of the running sandbox. Kept on restart, reset when a new sandbox starts.</summary>
     public static SandboxRules Current = new SandboxRules(); // must stay below the lists it copies
@@ -102,6 +102,7 @@ public class SandboxRules
         if (AttackMix == null || AttackMix.Length != AttackTypeInfo.Count) AttackMix = Copy(AttackTypeInfo.DefaultMix);
         if (FirewallStops == null || FirewallStops.Length != AttackTypeInfo.Count) FirewallStops = Copy(AttackTypeInfo.DefaultFirewallStops);
         if (IdentityStops == null || IdentityStops.Length != AttackTypeInfo.Count) IdentityStops = Copy(AttackTypeInfo.DefaultIdentityStops);
+        if (IncidentMix != null && IncidentMix.Length == DefaultIncidentMix.Length - 1) Array.Resize(ref IncidentMix, DefaultIncidentMix.Length); // from before ransomware: off
         if (IncidentMix == null || IncidentMix.Length != DefaultIncidentMix.Length) IncidentMix = Copy(DefaultIncidentMix);
     }
 

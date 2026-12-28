@@ -180,6 +180,8 @@ public partial class HUDManager
         SandboxIncidentSlider(page, "Server crash", IncidentType.NodeFailure);
         SandboxIncidentSlider(page, "Traffic spike", IncidentType.TrafficSpike);
         SandboxIncidentSlider(page, "DDoS attack", IncidentType.DdosBurst);
+        SandboxIncidentSlider(page, "Ransomware", IncidentType.Ransomware);
+        SandboxNote(page, "Malware can bring ransomware too, unless it is at 0%.");
 
         SandboxHeading(page, "STRENGTH");
         SandboxSlider(page, "Traffic spike", 3, 10, () => Mathf.RoundToInt(Rules.SpikeStrength * 2f), v => Rules.SpikeStrength = v / 2f,

@@ -14,7 +14,7 @@ public class AuthNode : BaseNode
     protected override float DefaultBaseUpkeep => 18f;
 
     public override NodeCategory Category => NodeCategory.Security;
-    public override string Description => $"Checks who is asking. {AttackTypeInfo.DescribeStops(AttackTypeInfo.IdentityStops)}";
+    public override string Description => $"Checks who is asking. {AttackTypeInfo.DescribeStops(AttackTypeInfo.IdentityStops)} Ransomware can't get past it.";
 
     protected override void Awake()
     {

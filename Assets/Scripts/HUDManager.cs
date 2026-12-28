@@ -1010,6 +1010,7 @@ public partial class HUDManager : MonoBehaviour
                 sb.Append($"<color={UIFactory.Hex(o.NodeColor)}>{o.NodeName}</color>");
                 if (CableLink.IsLinkDown(n, o)) sb.Append($" <color={UIFactory.HexBad}>(cut)</color>");
                 else if (o.IsFailed) sb.Append($" <color={UIFactory.HexBad}>(offline)</color>");
+                else if (o.IsIsolated) sb.Append($" <color={UIFactory.HexAccent}>(isolated)</color>");
                 shown++;
             }
         }
@@ -1381,7 +1382,10 @@ public partial class HUDManager : MonoBehaviour
             foreach (var inc in IncidentManager.Instance.Open)
             {
                 if (inc.IsTrafficEvent || inc.IsBeingFixed) continue;
-                _coachText.text = $"<color={(inc.IsActive ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{IncidentManager.GetTitle(inc.Type)}</b></color>  <color={UIFactory.HexText}>Click it in the list (left) to jump there, then press <b>{GameKeys.Label(GameAction.Repair)}</b> to fix it.</color>";
+                string steps = IncidentManager.OffersIsolation(inc)
+                    ? $"press <b>{GameKeys.Label(GameAction.Isolate)}</b> to isolate it and <b>{GameKeys.Label(GameAction.Repair)}</b> to clean it."
+                    : $"press <b>{GameKeys.Label(GameAction.Repair)}</b> to fix it.";
+                _coachText.text = $"<color={(inc.IsActive ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{IncidentManager.GetTitle(inc.Type)}</b></color>  <color={UIFactory.HexText}>Click it in the list (left) to jump there, then {steps}</color>";
                 return;
             }
         }

@@ -425,7 +425,10 @@ public class MetricsView : MonoBehaviour
 
     private static string StateText(BaseNode n, EarlyWarnings ew)
     {
+        if (n.IsLocked) return $"<color={UIFactory.HexBad}><b>Data locked</b></color>";
         if (n.IsFailed) return $"<color={UIFactory.HexBad}><b>Offline</b></color>";
+        if (n.IsInfected) return $"<color={UIFactory.HexBad}>Ransomware</color>";
+        if (n.IsIsolated) return $"<color={UIFactory.HexAccent}>Isolated</color>";
         if (n.IsRepairing) return $"<color={UIFactory.HexAccent}>Being repaired</color>";
         EarlyWarning w = ew != null ? ew.Find(n) : null;
         if (w != null) return $"<color={(w.IsHappening ? UIFactory.HexBad : UIFactory.HexWarn)}><b>{char.ToUpper(w.Message[0])}{w.Message.Substring(1)}</b></color>";

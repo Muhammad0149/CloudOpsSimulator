@@ -19,6 +19,11 @@ public abstract partial class BaseNode
             Health = Health,
             Failed = IsFailed,
             MemoryLeak = HasMemoryLeak,
+            Infected = IsInfected,
+            Locked = IsLocked,
+            Isolated = IsIsolated,
+            SpreadTimer = _spreadTimer,
+            LockTimer = _lockTimer,
             RepairTimer = _repairTimer,
             RepairDuration = _repairDuration,
             AutoRestartTimer = _autoRestartTimer,
@@ -63,6 +68,11 @@ public abstract partial class BaseNode
         Health = Mathf.Clamp(s.Health, 0f, MaxHealth);
         IsFailed = s.Failed;
         HasMemoryLeak = s.MemoryLeak;
+        IsInfected = s.Infected;
+        IsLocked = s.Locked;
+        _spreadTimer = s.SpreadTimer;
+        _lockTimer = s.LockTimer;
+        SetIsolated(s.Isolated);
         _repairTimer = s.RepairTimer;
         _repairDuration = s.RepairDuration;
         _autoRestartTimer = s.AutoRestartTimer;

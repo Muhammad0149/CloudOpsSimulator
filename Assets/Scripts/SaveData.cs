@@ -69,6 +69,8 @@ public class NodeState
 
     public float Health = 100f;
     public bool Failed, MemoryLeak;
+    public bool Infected, Locked, Isolated;
+    public float SpreadTimer, LockTimer;
     public float RepairTimer, RepairDuration, AutoRestartTimer;
 
     public int Completed, Forwarded, Dropped, Blocked, Breaches;
@@ -103,7 +105,7 @@ public class IncidentState
     public IncidentPhase Phase;
     public IncidentOutcome Outcome;
     public int Node = -1, From = -1, To = -1;
-    public string TargetName = "";
+    public string TargetName = "", SpreadFrom = "";
     public float WarnedAt, StartedAt, NoticedAt, ResolvedAt, PhaseEndsAt, FixDoneAt;
     public bool WasOnlyRoute, CausedOutage, HardwareFault;
     public float Strength;

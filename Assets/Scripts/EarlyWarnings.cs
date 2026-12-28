@@ -380,7 +380,10 @@ public class EarlyWarnings : MonoBehaviour
 
     // ─── Money and reputation ────────────────────────
 
-    private const int MoneyWindow = 20; // seconds the current income is measured over
+    private const int IncomeSeconds = 30;      // the current income is measured over this long ...
+    private const int FeeSeconds = 60;         // ... and usage fees and attacks over this long
+    private const float FirstForecastSeconds = 20f;
+    private const float AlmostGoneSeconds = 10f;
 
     private void PredictMoney()
     {
@@ -388,11 +391,12 @@ public class EarlyWarnings : MonoBehaviour
         EarlyWarning w = FindKind(WarningKind.Money);
         float left = float.PositiveInfinity;
         bool inDebt = false;
-        if (!t.IsSandbox && _trafficSeconds >= MoneyWindow)
+        if (!t.IsSandbox && _trafficSeconds >= FirstForecastSeconds)
         {
-            t.GetRecentRates(MoneyWindow, out float revenue, out _);
+            t.GetRecentRates(Mathf.Min(IncomeSeconds, Mathf.FloorToInt(_trafficSeconds)), out float revenue, out _);
             // Breaches are rare but expensive: over a short time, a single one would look like a trend.
-            t.GetRecentRates(Mathf.Clamp(Mathf.RoundToInt(_trafficSeconds), MoneyWindow, 60), out _, out float fees);
+            // So this is always the full time, also when the traffic hasn't run that long.
+            t.GetRecentRates(FeeSeconds, out _, out float fees);
             float lossPerSecond = (t.UpkeepPerMinute + fees - revenue) / 60f;
             float room = t.Budget > 0f ? t.Budget : t.Budget - t.BankruptcyThreshold;
             if (lossPerSecond > 0.01f)
@@ -410,7 +414,7 @@ public class EarlyWarnings : MonoBehaviour
         if (w == null) _current.Add(w = new EarlyWarning { Kind = WarningKind.Money, Subject = "Money" });
         w.EventAt = IncidentManager.Now + left;
         w.IsHappening = inDebt;
-        w.Message = inDebt ? (left < 300f ? $"in debt, bankrupt in {TimeChart.Clock(left)}" : "in debt") : $"runs out in {Mathf.Max(1f, left):F0}s";
+        w.Message = inDebt ? (left < 300f ? $"in debt, bankrupt in {TimeChart.Clock(left)}" : "in debt") : MoneyLeftText(left);
 
         BaseNode idle = FindIdle();
         w.Node = idle;
@@ -418,13 +422,20 @@ public class EarlyWarnings : MonoBehaviour
         w.Advice = idle != null ? $"{idle.NodeName} is idle: ${idle.GetCurrentUpkeepPerMinute():0}/min" : "Costs are higher than income";
     }
 
+    /// <summary>
+    /// Income and attacks come at random, so about one forecast in five is far off. The text doesn't
+    /// pretend to know the second.
+    /// </summary>
+    private static string MoneyLeftText(float seconds) =>
+        seconds < AlmostGoneSeconds ? "almost gone" : $"runs out in about {Mathf.RoundToInt(seconds / 5f) * 5}s";
+
     /// <summary>The service that costs the most without having anything to do, or null.</summary>
     private static BaseNode FindIdle()
     {
         BaseNode best = null;
         foreach (BaseNode n in BaseNode.AllNodes)
         {
-            if (n == null || n.IsBuffer || n.HasRecentTraffic || n.GetCurrentUpkeepPerMinute() <= 0f) continue;
+            if (n == null || n.IsBuffer || n.IsIsolated || n.HasRecentTraffic || n.GetCurrentUpkeepPerMinute() <= 0f) continue;
             if (best == null || n.GetCurrentUpkeepPerMinute() > best.GetCurrentUpkeepPerMinute()) best = n;
         }
         return best;

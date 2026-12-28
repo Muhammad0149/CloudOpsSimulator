@@ -11,6 +11,7 @@
 - [Attack Types](#-attack-types)
 - [Main Menu, Guide & Settings](#-main-menu-guide--settings)
 - [HCI principles in CloudOps](Docs/HCI.md) (separate page with screenshots)
+- [User test](Docs/UserTest.md) (tasks, observation sheet and questionnaire to print)
 - [Core Architecture & Nodes](#-core-architecture--nodes)
 - [Telemetry & Game Metrics](#-telemetry--game-metrics)
 - [Project Structure](#-project-structure)
@@ -116,11 +117,12 @@ Structured architectural challenges that introduce cloud design patterns step-by
 - Waves then advance every 45 seconds: generator traffic grows +25% per wave and the attack share grows from 18% (+2% per wave, capped at 45%).
 - Attacks start with bot floods and injection. **Password guessing** joins in wave 3 and **malware** in wave 5. See [Attack Types](#-attack-types).
 - From wave 2, **live incidents** break things: cable cuts, memory leaks, traffic spikes and (from wave 3) DDoS bursts. They start about every 34 s and get more frequent, and up to three can overlap in later waves. See [Live Incidents](#5--live-incidents-node-health--after-action-report).
+- Malware that gets in can bring **ransomware**, which spreads from service to service. See [Ransomware](#ransomware).
 - Requires continuous topological expansion, load balancing, multi-tier caching, and real-time node tier upgrades (T1 $\rightarrow$ T3).
 
 ### 3. 🧪 Sandbox Mode (Architecture Lab)
 - Unconstrained architecture lab: the budget shows as **∞** (it is topped back up automatically) unless you set a limit, there is no defeat, and all 17 services are available.
-- **Chaos Lab** (left): break your own design on purpose with **CUT** (a cable), **LEAK** (memory), **CRASH** (a service), **SPIKE** and **DDoS**.
+- **Chaos Lab** (left): break your own design on purpose with **CUT** (a cable), **LEAK** (memory), **CRASH** (a service), **SPIKE**, **DDoS** and **RANSOM** ([ransomware](#ransomware)).
 - **Sandbox Controls** (below it): change the traffic, the incidents and the rules while the game runs. Every change applies at once. Click the title to fold the panel away.
 
 | Tab | Setting | Range (default) |
@@ -132,7 +134,7 @@ Structured architectural challenges that introduce cloud design patterns step-by
 | **Attacks** | Mix: weight of each [attack type](#-attack-types) | 0–100 each (35 / 25 / 25 / 15) |
 | | How many of each type the Firewall and the Identity Provider stop | 0–100% (see Attack Types) |
 | **Incidents** | Random incidents per minute, at most 4 open at a time | 0–12 (off) |
-| | Chance of each type: cable cut, memory leak, server crash, traffic spike, DDoS attack | 0–100 each (equal) |
+| | Chance of each type: cable cut, memory leak, server crash, traffic spike, DDoS attack, ransomware. Ransomware at 0 also stops malware from bringing it. | 0–100 each (equal) |
 | | Strength of spikes and DDoS attacks, also for the buttons | x1.5–x5 (x2) |
 | | How long both last | 5–60 s (15 s) |
 | **Rules** | Time limits of requests | 50–300% (100%) |
@@ -160,6 +162,7 @@ These are the default keys. You can change them in **Settings > Controls**.
 | Right-click a node | Context menu: Repair / Splice cable (when needed), Upgrade, Disconnect outputs, Decommission |
 | `Del` / `Backspace` | Sell the selected node |
 | `R` | Repair the selected node, or splice a cut cable attached to it |
+| `Q` | Isolate or reconnect the selected node (during a ransomware outbreak) |
 | `L` | Open / close the after-action report |
 | `M` | Open / close finances & metrics |
 | `Ctrl` + `Z` | Undo the last placement, wire or upgrade (full refund only within 10 s) |
@@ -239,7 +242,7 @@ Every malicious request is one of four types. All are red, and each has its own 
 | × | **Bot flood** | 97% | 60% | -$10, -2% reputation |
 | ▼ | **Injection** | 96% | 50% | -$50, -8% reputation |
 | □ | **Password guessing** | 30% | 98% | -$25, -5% reputation |
-| ¤ | **Malware** (spiky disc on the cables) | 80% | 80% | -$25, -5% reputation, and the service loses 20% health where services can break. It never goes offline from malware alone. |
+| ¤ | **Malware** (spiky disc on the cables) | 80% | 80% | -$25, -5% reputation, and the service loses 20% health where services can break. It never goes offline from this damage alone. In Survival and Sandbox, about 1 in 3 brings [ransomware](#ransomware). |
 
 - Both services in a row stop about 98 of 100 attacks. Either one alone lets more than 1 in 5 through when all types occur.
 - A **DDoS attack** adds bot floods only.
@@ -278,7 +281,7 @@ Also in the pause menu. Everything is remembered between sessions.
 - **Questions before a loss:** the game asks before restarting or leaving a campaign level, overwriting, loading or deleting a save, starting over an autosave, resetting all keys and quitting. It says what is lost and starts on the safe answer.
 - **Autosaved** appears under the game's name after each autosave.
 
-The principles behind this, with screenshots and a five-minute demonstration, are in [Docs/HCI.md](Docs/HCI.md).
+The principles behind this, with screenshots and a five-minute demonstration, are in [Docs/HCI.md](Docs/HCI.md). To check them with real players, use [Docs/UserTest.md](Docs/UserTest.md).
 
 ---
 
@@ -392,6 +395,7 @@ Random in Survival, up to you in Sandbox (buttons, or random at the rate you set
 | **Traffic spike** | Every generator sends 2.2x the requests for 15 s. | Have spare capacity or a Message Queue. |
 | **DDoS burst** | 1.8x requests and far more attacks for 10 s. | Layer a Firewall and an Identity Provider. |
 | **Hardware failure** | A node goes offline without being overloaded (campaign levels only). | Repair it, or let traffic use another route. |
+| **Ransomware** | It spreads along the cables and locks the data of each service it reaches (Survival and Sandbox). | Isolate (free), then clean. See [below](#ransomware). |
 | **Node offline** | A node reached 0 health, usually from overload. | Repair it, or let traffic use another route. |
 
 - **Prevention:** Fixing the target of a cable or leak warning before it starts prevents the incident.
@@ -402,6 +406,25 @@ Random in Survival, up to you in Sandbox (buttons, or random at the rate you set
 - At **0%** it goes **offline** and loses its queue (requests go to a connected Dead-Letter Queue if there is one). Routers send traffic to other working outputs.
 - **Repair** (`R`, inspector, incident list or right-click) restores full health in 2.5 s, or 4 s from offline. It costs up to `25% of price × Tier` depending on damage, plus 15% of the price if offline (minimum $10).
 - An offline node restarts **by itself** after 25 s at 50% health, so you are never stuck without money.
+
+<a id="ransomware"></a>
+**Ransomware** ([BaseNode.Ransomware.cs](Assets/Scripts/BaseNode.Ransomware.cs))
+
+It starts when malware gets into a service (Survival from wave 5, Sandbox), with the **RANSOM** button, or at random in Sandbox. There is one outbreak at a time.
+
+1. **Infected:** the service keeps working. Every **10 s** the ransomware jumps to a connected service, in either direction of the cable. Data services come first.
+2. **Data locked:** after **25 s** the service goes offline. A data service costs another $100 and 10% reputation, any other 3% reputation. It restarts by itself only after 60 s.
+
+| Response | How | Effect |
+| :--- | :--- | :--- |
+| **Isolate** | `Q`, inspector, incident list or right-click | Free and instant. Nothing gets in or out: no ransomware, but no requests either. It doesn't stop the 25 s. |
+| **Clean** | `R` or the same places | 5 s. A repair plus 15% of `price × Tier` (at least $20). Without isolation it can still spread meanwhile. |
+| **Restore** | The same button, once the data is locked | 5 s. An offline repair plus 35% of the price. |
+
+- **Healthy services** can be isolated too, to protect them. When the last service is clean, everything still isolated reconnects by itself.
+- **Prevention:** ransomware can't get past a Firewall or an Identity Provider. One between your servers and your data keeps the data safe (*network segmentation*). A cut cable stops it too.
+- In the network, an infected service has a pulsing red base, and an isolated one has three rings and thin grey cables.
+- Existing campaign levels don't use it. A level can schedule it like any other incident.
 
 **After-action report** (`L`, the REPORT button, the pause menu or the game-over screen): incidents prevented, fixed and self-recovered, average time to notice and to fix, a timeline of the last 8 incidents, and up to four concrete design changes (e.g. which node was the only route for its traffic).
 
@@ -414,7 +437,7 @@ Survival and Sandbox each have **three save slots and one autosave**. Campaign l
 - **Continue from the main menu:** if a mode has saved games, clicking **SURVIVAL** or **SANDBOX** lists them, with **NEW GAME** below. Otherwise the mode starts straight away.
 - **Autosave:** every 60 seconds, and when you restart, return to the main menu or quit. It is paused while a menu is open. A new game replaces the previous autosave of that mode.
 - **Defeat:** losing a Survival run deletes that run's autosave. Your three slots are kept.
-- **What is saved:** nodes, tiers, cables, auto-scaled copies, waiting requests, health and repairs, circuit breakers, budget, reputation, statistics, the wave, and all incidents including open ones. The undo history is not saved.
+- **What is saved:** nodes, tiers, cables, auto-scaled copies, waiting requests, health and repairs, circuit breakers, ransomware and isolation, budget, reputation, statistics, the wave, and all incidents including open ones. The undo history is not saved.
 - **After loading**, the game is paused with every node in view. Press `Space` (or your own pause key) to continue.
 - **Files:** JSON in the `Saves` folder of Unity's persistent data path (on Windows `%USERPROFILE%\AppData\LocalLow\DefaultCompany\CloudOps Simulator\Saves`). Damaged files, or files from a newer version, are shown as such and can only be deleted.
 
@@ -427,7 +450,7 @@ The game watches trends twice a second and warns before something breaks. It wor
 | :--- | :--- | :---: |
 | **Overload** | The queue keeps growing: a line through its last 6 seconds shows when requests start to be lost. Also shown when an overloaded service is about to wear out and go offline. | 20 s |
 | **Growth** | The next wave, or an announced traffic spike or DDoS, is more than the service can process. | 20 s |
-| **Money** | Costs are higher than income, and the money runs out. Points at an idle service you could sell. | 45 s |
+| **Money** | Costs are higher than income, and the money runs out. Income is averaged over 30 seconds, usage fees and attacks over 60. The time is a rough guide, because income and attacks come at random: "about 25s", or "almost gone" below 10 seconds. Points at an idle service you could sell. | 45 s |
 | **Reputation** | Reputation is falling fast. | 25 s |
 
 - **The fix button** does the cheapest thing that solves it: **REPAIR** if damage slows the service down, **UPGRADE** if one tier is enough, otherwise **ADD** a second one (it arms the service, you place and wire it). Click the rest of the row to go to the service.
@@ -483,6 +506,7 @@ Assets/
 │   ├── AuthNode.cs              # Identity provider (blocks password guessing)
 │   ├── AutoScaler.cs            # Compute replica auto-scaling
 │   ├── BaseNode.cs              # Base class: queue, routing, outcomes, labels, node registry
+│   ├── BaseNode.Ransomware.cs   # Infection, spreading, locked data and isolation
 │   ├── BaseNode.Save.cs         # Saving and restoring one node
 │   ├── BaseNode.Health.cs       # Wear, memory leaks, going offline, repair & automatic restart
 │   ├── CableLink.cs             # Cable registry + catenary cables that packets follow
@@ -598,14 +622,14 @@ Incidents need no setup: `WaveManager` creates an `IncidentManager` with default
 1. Open `Assets > Scenes > SampleScene.unity`.
 2. In the **Hierarchy**, select the object that has the **Wave Manager** component.
 3. In the **Inspector**, click **Add Component** and select **`Incident Manager`**.
-4. Adjust the fields, for example **First Wave**, **Early Interval** / **Late Interval** (seconds between incidents), **Warning Seconds** or **Splice Cost**.
+4. Adjust the fields, for example **First Wave**, **Early Interval** / **Late Interval** (seconds between incidents), **Warning Seconds**, **Splice Cost** or **Ransomware Chance** (how often malware brings ransomware).
 5. Save the scene (**Ctrl + S**).
 
 To use incidents in a campaign level:
 1. In the **Project** window, open `Assets > Settings > Levels` and select the level asset.
 2. In the **Inspector**, tick **Enable Incidents**.
 3. Leave the **Incidents** list empty for random incidents, or press **+** to schedule fixed ones. Each entry has:
-   - **Type**: Cable Cut, Memory Leak, Traffic Spike, Ddos Burst or Node Failure.
+   - **Type**: Cable Cut, Memory Leak, Traffic Spike, Ddos Burst, Node Failure or Ransomware.
    - **At Seconds**: when the warning appears, counted from the start of traffic.
    - **Target**: the dock index of the service to hit (0 Generator, 1 Load Balancer, 2 Compute, 3 Firewall, 4 CDN, 5 Storage, 6 Database, 7 Cache, 8 Message Queue, 9 GPU, 10 Search, 11 Identity Provider, 12 API Gateway, 13 Serverless, 14 Dead-Letter Queue, 15 Pub/Sub, 16 Read Replica), or `-1` for any. For a cable cut, this is where the cable starts.
    - **Cable To**: for a cable cut, the service at the other end (`-1` = any).

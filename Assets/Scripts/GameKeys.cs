@@ -9,7 +9,7 @@ using UnityEngine.InputSystem.Controls;
 public enum GameAction
 {
     PanUp, PanDown, PanLeft, PanRight, Modifier, FitView,
-    Pause, SpeedUp, SpeedDown, Repair, Sell, Undo, Report, Metrics, Help,
+    Pause, SpeedUp, SpeedDown, Repair, Isolate, Sell, Undo, Report, Metrics, Help,
     Build0, Build1, Build2, Build3, Build4, Build5, Build6, Build7, Build8,
     Build9, Build10, Build11, Build12, Build13, Build14, Build15, Build16
 }
@@ -67,6 +67,7 @@ public static class GameKeys
         Set(GameAction.SpeedUp, "Faster", Key.Equals, Key.NumpadPlus);
         Set(GameAction.SpeedDown, "Slower", Key.Minus, Key.NumpadMinus);
         Set(GameAction.Repair, "Repair selected", Key.R);
+        Set(GameAction.Isolate, "Isolate / reconnect selected", Key.Q);
         Set(GameAction.Sell, "Sell selected", Key.Delete, Key.Backspace);
         Set(GameAction.Undo, "Undo (with Ctrl)", Key.Z);
         Set(GameAction.Report, "Incident report", Key.L);
